@@ -1,0 +1,453 @@
+/**
+ * The quick-add card: the selected text on top, coloured by which field each part went into,
+ * and the fields below, already filled. Enter saves. Editing the text re-fills every field you
+ * have not touched yourself; a field you edited is never overwritten.
+ */
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent } from 'react';
+import { normalize, parseEvent, parseWhen } from '../parser';
+import type { EventKind, Span, SpanRole } from '../parser';
+import { addMinutes, formatWhen, startOfDay } from '../lib/dates';
+import type { CalendarEvent, ColorKey } from '../lib/model';
+import { COLOR_KEYS, COLORS, defaultColor } from '../lib/model';
+import { store } from '../lib/store';
+import { Icon } from './Icon';
+
+export interface QuickAddProps {
+  /** Text captured from another app, or typed into the capture bar. */
+  initialText?: string;
+  /** Opened by clicking a free slot in the week grid. */
+  slot?: { start: Date; end: Date; allDay: boolean };
+  /** Opened by clicking an existing event. */
+  existing?: CalendarEvent;
+  onClose: () => void;
+  onSaved: (ev: CalendarEvent) => void;
+}
+
+type Field = 'title' | 'when' | 'location' | 'description' | 'kind' | 'color';
+
+export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }: QuickAddProps) {
+  const [source, setSource] = useState(() => (existing ? existing.source : normalize(initialText)));
+  const parsed = useMemo(() => parseEvent(source), [source]);
+
+  const [touched, setTouched] = useState<Set<Field>>(
+    () => new Set<Field>(existing ? ['title', 'when', 'location', 'description', 'kind', 'color'] : []),
+  );
+  const touch = (f: Field) => setTouched((t) => (t.has(f) ? t : new Set(t).add(f)));
+
+  const initial = existing ? fromExisting(existing) : fromParsed(parsed, slot);
+  const [title, setTitle] = useState(initial.title);
+  const [start, setStart] = useState<Date | null>(initial.start);
+  const [end, setEnd] = useState<Date | null>(initial.end);
+  const [allDay, setAllDay] = useState(initial.allDay);
+  const [kind, setKind] = useState<EventKind>(initial.kind);
+  const [location, setLocation] = useState(initial.location);
+  const [description, setDescription] = useState(initial.description);
+  const [color, setColor] = useState<ColorKey>(initial.color);
+  const [whenText, setWhenText] = useState<string | null>(null); // null = show the formatted value
+  const [whenBad, setWhenBad] = useState(false);
+  const [missingWhen, setMissingWhen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // Re-fill untouched fields whenever the source text changes.
+  const firstRun = useRef(true);
+  useEffect(() => {
+    if (firstRun.current) {
+      firstRun.current = false;
+      return;
+    }
+    const next = fromParsed(parsed, slot);
+    if (!touched.has('title')) setTitle(next.title);
+    if (!touched.has('location')) setLocation(next.location);
+    if (!touched.has('description')) setDescription(next.description);
+    if (!touched.has('kind')) setKind(next.kind);
+    if (!touched.has('color') && !touched.has('kind')) setColor(next.color);
+    if (!touched.has('when')) {
+      setStart(next.start);
+      setEnd(next.end);
+      setAllDay(next.allDay);
+      setWhenText(null);
+      setWhenBad(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parsed]);
+
+  // Put the cursor where attention is needed: no date -> When, unsure title -> Title, else Title.
+  const sourceRef = useRef<HTMLTextAreaElement>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+  const whenRef = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const focus = () => {
+      if (!existing && !source.trim()) sourceRef.current?.focus();
+      else if (!start) whenRef.current?.focus();
+      else {
+        titleRef.current?.focus();
+        if (!existing && parsed.confidence.title === 'low') titleRef.current?.select();
+      }
+    };
+    focus();
+    const t = setTimeout(focus, 40); // again once a freshly shown window really has focus
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const whenDisplay = whenText ?? formatWhen(start, end, allDay, kind === 'deadline');
+  const lowFields = existing || !source.trim()
+    ? new Set<string>()
+    : new Set(
+        (['title', 'when', 'location'] as const).filter(
+          (f) => !touched.has(f) && parsed.confidence[f] === 'low' && (f !== 'location' || location),
+        ),
+      );
+
+  function onWhenInput(v: string) {
+    touch('when');
+    setWhenText(v);
+    setMissingWhen(false);
+    const r = parseWhen(v, start);
+    if (!r) {
+      setWhenBad(v.trim().length > 0);
+      return;
+    }
+    setWhenBad(false);
+    setStart(r.start);
+    setAllDay(r.allDay);
+    setEnd(kind === 'deadline' ? r.start : r.end);
+  }
+
+  function setKindTo(k: EventKind) {
+    touch('kind');
+    setKind(k);
+    if (!touched.has('color')) setColor(defaultColor(k));
+    if (!start) return;
+    if (k === 'deadline') setEnd(start);
+    else if (!allDay && (!end || end.getTime() === start.getTime())) setEnd(addMinutes(start, 60));
+  }
+
+  function setAllDayTo(v: boolean) {
+    touch('when');
+    setWhenText(null);
+    setAllDay(v);
+    if (!start) return;
+    if (v) {
+      setStart(startOfDay(start));
+      setEnd(startOfDay(end ?? start));
+    } else {
+      const s = new Date(start);
+      s.setHours(9, 0, 0, 0);
+      setStart(s);
+      setEnd(kind === 'deadline' ? s : addMinutes(s, 60));
+    }
+  }
+
+  async function save() {
+    if (!start) {
+      setMissingWhen(true);
+      whenRef.current?.focus();
+      return;
+    }
+    const finalEnd = kind === 'deadline' ? start : (end ?? start);
+    const ev = await store.save({
+      id: existing?.id,
+      title: title.trim() || parsed.title || 'New event',
+      start: start.toISOString(),
+      end: (finalEnd < start ? start : finalEnd).toISOString(),
+      allDay,
+      kind,
+      location: location.trim(),
+      description: description.trim(),
+      color,
+      source,
+      externalId: existing?.externalId,
+      externalSource: existing?.externalSource,
+    });
+    onSaved(ev);
+  }
+
+  async function remove() {
+    if (!existing) return;
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    await store.remove(existing.id);
+    onClose();
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      onClose();
+    } else if (e.key === 'Enter' && !e.shiftKey) {
+      const tag = (e.target as HTMLElement).tagName;
+      const inNotes = (e.target as HTMLElement).dataset.notes !== undefined;
+      if (tag === 'BUTTON') return;
+      if (inNotes && !(e.ctrlKey || e.metaKey)) return; // Enter in notes = new line, Ctrl+Enter saves
+      e.preventDefault();
+      void save();
+    }
+  }
+
+  const showSource = !existing || !!existing.source;
+
+  return (
+    <div className="qa" role="dialog" aria-label={existing ? 'Edit event' : 'New event'} onKeyDown={onKey}>
+      <div className="qa-head">
+        <span className="qa-dot">
+          <Icon name={kind === 'deadline' ? 'flag' : 'spark'} />
+        </span>
+        <b>{existing ? 'Edit event' : 'New event'}</b>
+        {parsed.lang && source && <span className="lang-chip">{parsed.lang.toUpperCase()}</span>}
+        <span className="spacer" />
+        <button className="qa-close" onClick={onClose} aria-label="Close">
+          <kbd>Esc</kbd>
+          <Icon name="close" />
+        </button>
+      </div>
+
+      {showSource && (
+        <>
+          <SourceInput ref={sourceRef} value={source} spans={parsed.spans} onChange={setSource} />
+          <div className="qa-legend" aria-hidden="true">
+            <span className="title"><i />title</span>
+            <span className="when"><i />when</span>
+            <span className="location"><i />where</span>
+            {kind === 'deadline' && <span className="deadline"><i />deadline cue</span>}
+          </div>
+        </>
+      )}
+
+      <div className="qa-fields">
+        <label className={`field title ${lowFields.has('title') ? 'low' : ''}`}>
+          <span className="field-label">Title</span>
+          <input
+            ref={titleRef}
+            value={title}
+            placeholder="What is it?"
+            onChange={(e) => {
+              touch('title');
+              setTitle(e.target.value);
+            }}
+          />
+          {lowFields.has('title') && <span className="check">check</span>}
+        </label>
+
+        <label className={`field with-hint ${lowFields.has('when') || missingWhen ? 'low' : ''}`}>
+          <span className="field-label">When</span>
+          <input
+            ref={whenRef}
+            value={whenDisplay}
+            placeholder="e.g. fri 14:00-15:30, morgen 9 Uhr"
+            onChange={(e) => onWhenInput(e.target.value)}
+            onFocus={(e) => e.target.select()}
+            onBlur={() => !whenBad && setWhenText(null)}
+          />
+          {whenText !== null && (
+            <span className={`when-preview ${whenBad ? 'bad' : ''}`}>
+              {whenBad ? "can't read that" : `→ ${formatWhen(start, end, allDay, kind === 'deadline')}`}
+            </span>
+          )}
+          {whenText === null && missingWhen && <span className="check">when is it?</span>}
+        </label>
+
+        <label className={`field ${lowFields.has('location') ? 'low' : ''}`}>
+          <span className="field-label">Where</span>
+          <input
+            value={location}
+            placeholder="Room, address or link"
+            onChange={(e) => {
+              touch('location');
+              setLocation(e.target.value);
+            }}
+          />
+          {lowFields.has('location') && <span className="check">check</span>}
+        </label>
+
+        <div className="field">
+          <span className="field-label">Type</span>
+          <div className="field-row">
+            <div className="seg" role="radiogroup" aria-label="Type">
+              <button type="button" className={kind === 'event' ? 'on' : ''} onClick={() => setKindTo('event')}>
+                <Icon name="cal" />
+                Event
+              </button>
+              <button type="button" className={kind === 'deadline' ? 'on' : ''} onClick={() => setKindTo('deadline')}>
+                <Icon name="flag" />
+                Deadline
+              </button>
+            </div>
+            <label className="toggle">
+              <input type="checkbox" checked={allDay} onChange={(e) => setAllDayTo(e.target.checked)} />
+              All day
+            </label>
+            <span className="spacer" />
+            <div className="swatches" role="radiogroup" aria-label="Colour">
+              {COLOR_KEYS.map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  aria-label={k}
+                  className={`swatch ${color === k ? 'on' : ''}`}
+                  style={{ ['--c' as string]: COLORS[k] }}
+                  onClick={() => {
+                    touch('color');
+                    setColor(k);
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <label className="field">
+          <span className="field-label">Notes</span>
+          <textarea
+            data-notes
+            rows={description ? 3 : 2}
+            value={description}
+            placeholder="Anything else"
+            onChange={(e) => {
+              touch('description');
+              setDescription(e.target.value);
+            }}
+          />
+        </label>
+      </div>
+
+      <div className="qa-foot">
+        <span className="hints">
+          <kbd>↵</kbd> save <kbd>Esc</kbd> close
+        </span>
+        <span className="spacer" />
+        {existing && (
+          <button className={`btn btn-sm btn-danger ${confirmDelete ? 'confirm' : ''}`} onClick={remove}>
+            <Icon name="trash" />
+            {confirmDelete ? 'Really delete?' : 'Delete'}
+          </button>
+        )}
+        <button className="btn btn-primary" onClick={() => void save()}>
+          {existing ? 'Save' : kind === 'deadline' ? 'Add deadline' : 'Add event'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------------------------------------
+
+function fromParsed(p: ReturnType<typeof parseEvent>, slot?: QuickAddProps['slot']) {
+  const useSlot = !p.start && slot;
+  return {
+    title: p.confidence.title === 'low' ? '' : p.title, // a fallback title shows as the placeholder instead
+    start: useSlot ? slot.start : p.start,
+    end: useSlot ? slot.end : p.end,
+    allDay: useSlot ? slot.allDay : p.allDay,
+    kind: p.kind,
+    location: p.location,
+    description: p.description,
+    color: defaultColor(p.kind),
+  };
+}
+
+function fromExisting(e: CalendarEvent) {
+  return {
+    title: e.title,
+    start: new Date(e.start),
+    end: new Date(e.end),
+    allDay: e.allDay,
+    kind: e.kind,
+    location: e.location,
+    description: e.description,
+    color: e.color,
+  };
+}
+
+// ------------------------------------------------------------------------------------------------
+
+const PRIORITY: Record<SpanRole, number> = { deadline: 4, when: 3, location: 2, title: 1 };
+
+/** A textarea with the parser's spans painted behind the text. */
+function SourceInput({
+  ref,
+  value,
+  spans,
+  onChange,
+}: {
+  ref: React.Ref<HTMLTextAreaElement>;
+  value: string;
+  spans: Span[];
+  onChange: (v: string) => void;
+}) {
+  const mirror = useRef<HTMLDivElement>(null);
+  const area = useRef<HTMLTextAreaElement | null>(null);
+
+  // Grow with the text, up to the CSS max-height.
+  useEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight + 3}px`;
+  }, [value]);
+
+  const pieces = useMemo(() => paint(value, spans), [value, spans]);
+
+  return (
+    <div className="qa-source">
+      <div className="qa-mirror" ref={mirror} aria-hidden="true">
+        {pieces.map((p, i) =>
+          p.role ? (
+            <mark key={i} className={p.role}>
+              {p.text}
+            </mark>
+          ) : (
+            <span key={i}>{p.text}</span>
+          ),
+        )}
+        {'​'}
+      </div>
+      <textarea
+        ref={(el) => {
+          area.current = el;
+          if (typeof ref === 'function') ref(el);
+          else if (ref) (ref as React.RefObject<HTMLTextAreaElement | null>).current = el;
+        }}
+        className="qa-input"
+        value={value}
+        rows={1}
+        spellCheck={false}
+        placeholder="Type or paste anything: “Dentist Tue 14:00”, “Abgabe bis 15.12.”"
+        onChange={(e) => onChange(e.target.value)}
+        onScroll={(e) => mirror.current && (mirror.current.scrollTop = e.currentTarget.scrollTop)}
+      />
+    </div>
+  );
+}
+
+/**
+ * Spans index the parser's normalised text; the textarea shows the raw text. Walk both strings to map
+ * one onto the other (normalising only drops characters or swaps a space-like one for a space).
+ */
+function paint(raw: string, spans: Span[]): { text: string; role: SpanRole | null }[] {
+  const norm = normalize(raw);
+  const toRaw: number[] = [];
+  for (let i = 0, j = 0; i < raw.length && j < norm.length; i++) {
+    const same = raw[i] === norm[j] || (norm[j] === ' ' && /\s/.test(raw[i]) && raw[i] !== '\n');
+    if (same) toRaw[j++] = i;
+  }
+  const roles: (SpanRole | null)[] = new Array(raw.length).fill(null);
+  for (const s of spans) {
+    for (let j = s.start; j < s.end; j++) {
+      const i = toRaw[j];
+      if (i === undefined) continue;
+      const cur = roles[i];
+      if (!cur || PRIORITY[s.role] > PRIORITY[cur]) roles[i] = s.role;
+    }
+  }
+  const out: { text: string; role: SpanRole | null }[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const last = out[out.length - 1];
+    if (last && last.role === roles[i]) last.text += raw[i];
+    else out.push({ text: raw[i], role: roles[i] });
+  }
+  return out;
+}
