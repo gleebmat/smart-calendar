@@ -14,6 +14,44 @@ export type Confidence = 'high' | 'medium' | 'low';
 
 export type EventKind = 'event' | 'deadline';
 
+/** How an event repeats. Weekdays use JavaScript numbering: 0 = Sunday, 1 = Monday ... 6 = Saturday. */
+export interface Repeat {
+  freq: 'daily' | 'weekly' | 'monthly';
+  /** Every n days / weeks / months. */
+  interval: number;
+  /** Weekly only: the days it falls on. Empty means the start's weekday. */
+  days: number[];
+  /** Last day it may fall on (inclusive), or null. */
+  until: Date | null;
+  /** Number of occurrences, or null. */
+  count: number | null;
+}
+
+/** Words that describe repetition in one language. Day lists are Monday first. */
+export interface RepeatWords {
+  daily: RegExp;
+  weekdays: RegExp;
+  weekly: RegExp;
+  biweekly: RegExp;
+  monthly: RegExp;
+  /** "every (other) Monday and Thursday": group 1 = the "other" word, group 2 = the list of days. */
+  everyDay: RegExp;
+  /** "on Mondays and Thursdays", "montags": group 1 = the list of days. */
+  pluralDays: RegExp;
+  /** Day names per weekday, Monday first; plural forms included. */
+  dayNames: string[][];
+  /** Right before an end date: "until", "bis zum". Anchored at the end. */
+  until: RegExp;
+  /** "for 3 months": group 1 = number, group 2 = unit. */
+  forPeriod: RegExp;
+  /** "10 times": group 1 = number. */
+  count: RegExp;
+  /** Number words for forPeriod ("three" -> 3). */
+  numbers: Record<string, number>;
+  weekUnit: RegExp;
+  monthUnit: RegExp;
+}
+
 export interface ParsedEvent {
   title: string;
   start: Date | null;
@@ -27,6 +65,8 @@ export interface ParsedEvent {
   confidence: { title: Confidence; when: Confidence; location: Confidence };
   /** Language pack that matched best, or null when the text had nothing to go on. */
   lang: string | null;
+  /** Set when the text says the event repeats ("every Monday", "täglich", "Mo–Fr bis 31.03."). */
+  repeat: Repeat | null;
 }
 
 /**
@@ -55,8 +95,19 @@ export interface LanguagePack {
   duration: RegExp;
   /** Unit words of `duration` that mean hours (anything else means minutes). */
   hourUnits: RegExp;
+  /** Duration anywhere in the text ("The interview will take about 45 minutes"). Groups as in `duration`. */
+  durationAnywhere: RegExp;
   /** Filler at the start of a title ("Reminder:", "Nicht vergessen"). */
   leadingNoise: RegExp;
+  /** Small-talk sentences that are never a title ("I hope you're doing well!"). Tested on one sentence. */
+  pleasantry: RegExp;
+  /** An article to drop from the start of a title, only when at most `maxWords` words are left. */
+  leadingArticle: { re: RegExp; maxWords: number };
+  /** Whole-title rewrites for set phrases ("treffen wir uns" -> "Treffen"). */
+  phrases: [RegExp, string][];
+  /** Lower-case nouns that name a place: "at the canteen", "at my place", "Hasseris court". */
+  venues: string[];
+  repeat: RepeatWords;
   /** Greeting and sign-off lines that are never a title. */
   greeting: RegExp;
   /** Common short words, used to guess the language. */

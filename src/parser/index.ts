@@ -10,9 +10,11 @@ import type { ParsedComponents, ParsedResult } from 'chrono-node';
 import { de } from './packs/de';
 import { en } from './packs/en';
 import { words } from './packs/common';
-import type { Confidence, EventKind, LanguagePack, ParsedEvent, Span } from './types';
+import { alignStart, detectRepeat, periodEnd, type FoundRepeat } from './repeat';
+import type { Confidence, EventKind, LanguagePack, ParsedEvent, Repeat, Span } from './types';
 
-export type { Confidence, EventKind, LanguagePack, ParsedEvent, Span, SpanRole } from './types';
+export type { Confidence, EventKind, LanguagePack, ParsedEvent, Repeat, Span, SpanRole } from './types';
+export { occurrences } from './repeat';
 
 /** Languages shipped with the app. Order is only a tie-breaker; the text decides. */
 export const LANGUAGE_PACKS: LanguagePack[] = [en, de];
@@ -91,34 +93,39 @@ export function parseEvent(input: string, options: ParseOptions = {}): ParsedEve
     place = { value: locationLabel.value, cut: [lines[locationLabel.line].start, locationLabel.end], confidence: 'high' };
     blocked.push([locationLabel.start, locationLabel.end]);
   }
-  for (const re of [ROOM, MEETING_URL]) {
+  for (const re of [ROOM, HALL, MEETING_URL]) {
     for (const m of text.matchAll(re)) {
-      const r: Range = [m.index, m.index + m[0].length];
+      const value = m[0].replace(/[.,;:!?)\]]+$/, ''); // "...zoom.us/j/1." ends the sentence, not the link
+      const r: Range = [m.index, m.index + value.length];
       blocked.push(r);
-      if (!place) place = { value: m[0], cut: r, confidence: 'high' };
+      if (!place) place = { value, cut: r, confidence: 'high' };
     }
   }
 
   // 2. Dates and times from every language pack; overlapping finds keep the longest.
-  const raw: Hit[] = [];
-  packs.forEach((pack, rank) => {
-    for (const r of pack.chrono.parse(text, now, { forwardDate: true })) {
-      const start = r.index;
-      const end = r.index + r.text.length;
-      if (DURATION_ONLY.test(r.text)) continue; // "for 15 min" is a length, not a time
-      if (blocked.some((b) => overlaps([start, end], b))) continue;
-      raw.push({ r, pack, start, end, rank });
-    }
-  });
+  const raw = collectHits(text, packs, now, blocked);
   const lang = detectLanguage(text, packs, raw);
   const hits = keepLongest(raw, lang);
   const ordered = lang ? [lang, ...packs.filter((p) => p !== lang)] : packs;
 
+  // 2b. Repetition: "every Monday", "täglich", "Mo–Fr ... bis 31.03.". Its dates describe the rule.
+  const rep = detectRepeat(text, hits, ordered);
+  const whenHits = rep ? hits.filter((h) => !rep.consumed.includes(h)) : hits;
+
   const whenLines = new Set(labels.filter((l) => l.field === 'when').map((l) => l.line));
-  const when = resolveWhen(hits, text, null, (h) => whenLines.has(lineIndexAt(lines, h.start)));
+  const when = resolveWhen(whenHits, text, null, (h) => whenLines.has(lineIndexAt(lines, h.start)));
   for (const h of when.used) {
     spans.push({ start: h.start, end: h.end, role: 'when' });
     cuts.push([h.start, h.end]);
+  }
+  let repeat: Repeat | null = null;
+  if (rep) {
+    repeat = rep.repeat;
+    for (const r of [...rep.cuts, ...rep.consumed.map((h): Range => [h.start, h.end])]) {
+      spans.push({ start: r[0], end: r[1], role: 'when' });
+      cuts.push(r);
+    }
+    applyRepeat(when, rep, now);
   }
   if (when.timeHit && when.start && !when.allDay && !when.end) {
     const d = findDuration(text, when.timeHit.end, lines, ordered);
@@ -126,6 +133,15 @@ export function parseEvent(input: string, options: ParseOptions = {}): ParsedEve
       when.end = new Date(when.start.getTime() + d.minutes * 60_000);
       spans.push({ start: d.range[0], end: d.range[1], role: 'when' });
       cuts.push(d.range);
+    } else {
+      // "The interview will take about 45 minutes." in another sentence: sets the end, stays in the notes.
+      for (const p of ordered) {
+        const m = p.durationAnywhere.exec(text);
+        const n = m ? Number(m[1].replace(',', '.')) : 0;
+        if (!m || !n) continue;
+        when.end = new Date(when.start.getTime() + (p.hourUnits.test(m[2]) ? n * 60 : n) * 60_000);
+        break;
+      }
     }
   }
 
@@ -149,6 +165,7 @@ export function parseEvent(input: string, options: ParseOptions = {}): ParsedEve
 
   // 4. A place from a preposition ("at Cafe Luna", "im Büro"), only when nothing firmer was found.
   if (!place) place = findLoosePlace(text, ordered, hits);
+  if (!place) place = findPlaceAfterWhen(text, lines, when.used, ordered);
   if (place) {
     spans.push({ start: place.cut[0], end: place.cut[1], role: 'location' });
     cuts.push(place.cut);
@@ -174,10 +191,13 @@ export function parseEvent(input: string, options: ParseOptions = {}): ParsedEve
       if (!line.text.trim() || consumed.has(i)) continue;
       // "Hallo zusammen, kurze Erinnerung: ..." - skip the greeting, keep the rest of the line.
       let from = line.start;
-      if (ordered.some((p) => p.greeting.test(line.text.trim()))) {
-        const g = /^[^,!.:]*[,!.:]\s*/.exec(line.text);
-        if (!g || !/\p{L}{2}/u.test(line.text.slice(g[0].length))) continue;
-        from = line.start + g[0].length;
+      const greet = ordered.map((p) => p.greeting.exec(line.text.trimStart())).find(Boolean);
+      if (greet) {
+        // "Hi Anna, ..." drops up to the comma; "hey can we ..." (no comma) drops just the greeting word.
+        const comma = /^[^,!.:?]*[,!.:]\s*/.exec(line.text);
+        const cut = comma ? comma[0].length : line.text.length - line.text.trimStart().length + greet[0].length;
+        if (!/\p{L}{2}/u.test(line.text.slice(cut))) continue;
+        from = line.start + cut;
       }
       const cleaned = cleanTitle(text, from, line.end, cuts, ordered);
       if (!/\p{L}.*\p{L}/u.test(cleaned.text)) continue;
@@ -234,7 +254,36 @@ export function parseEvent(input: string, options: ParseOptions = {}): ParsedEve
     spans: spans.sort((a, b) => a.start - b.start),
     confidence: { title: titleConfidence, when: when.confidence, location: place?.confidence ?? 'low' },
     lang: lang?.code ?? null,
+    repeat: kind === 'event' ? repeat : null,
   };
+}
+
+/**
+ * Puts a repeating event on its first real occurrence. The clock time may sit in a find the rule
+ * took ("every Monday at 9"); with no date at all it starts on the next allowed day.
+ */
+function applyRepeat(when: When, rep: FoundRepeat<Hit>, now: Date) {
+  const clock = rep.consumed.find((h) => timeKnown(h.r.start));
+  if (clock && !when.timeHit) {
+    const day = when.start ?? now;
+    when.start = withTime(day, clock.r.start.date());
+    when.allDay = false;
+    when.timeHit = clock;
+    const e = clock.r.end;
+    when.end = e && timeKnown(e) ? withTime(when.start, e.date()) : null;
+    if (when.end && when.end <= when.start) when.end = new Date(when.end.getTime() + 86_400_000);
+    when.confidence = 'high';
+  }
+  if (!when.start) {
+    when.start = startOfDay(now);
+    when.allDay = true;
+    when.end = null;
+  }
+  const aligned = alignStart(when.start, rep.repeat, now, !when.allDay);
+  const shift = aligned.getTime() - when.start.getTime();
+  when.start = aligned;
+  if (when.end) when.end = new Date(when.end.getTime() + shift);
+  if (rep.period) rep.repeat.until = periodEnd(when.start, rep.period);
 }
 
 /**
@@ -250,13 +299,7 @@ export function parseWhen(
   const packs = options.packs?.length ? options.packs : LANGUAGE_PACKS;
   const text = normalize(input);
   if (!text) return null;
-  const raw: Hit[] = [];
-  packs.forEach((pack, rank) => {
-    for (const r of pack.chrono.parse(text, now, { forwardDate: true })) {
-      if (DURATION_ONLY.test(r.text)) continue;
-      raw.push({ r, pack, start: r.index, end: r.index + r.text.length, rank });
-    }
-  });
+  const raw = collectHits(text, packs, now, []);
   const lang = detectLanguage(text, packs, raw);
   const ordered = lang ? [lang, ...packs.filter((p) => p !== lang)] : packs;
   const when = resolveWhen(keepLongest(raw, lang), text, current, () => false);
@@ -274,6 +317,120 @@ export function parseWhen(
 // ----------------------------------------------------------------------------------------------
 
 const DURATION_ONLY = /^(?:for|für)\s+\d/i;
+
+/**
+ * Words chrono would read as a time but that belong to the title here: a part of the day right after
+ * a noun ("Movie night", "Board game night") and "1:1" meetings. They are blanked out (same length,
+ * so positions still match) before chrono sees the text. "Friday night", "tomorrow morning" stay.
+ */
+const PART_OF_DAY = /(?<=(\p{L}+)\s+)(?:night|morning|afternoon|evening|früh|morgens|abends|nachmittags|vormittags)(?![\p{L}])/giu;
+const DAY_WORDS = new Set([
+  'this', 'in', 'the', 'at', 'on', 'every', 'each', 'tomorrow', 'today', 'yesterday', 'friday', 'monday', 'tuesday',
+  'wednesday', 'thursday', 'saturday', 'sunday', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun', 'heute', 'morgen',
+  'am', 'jeden', 'diesen', 'übermorgen', 'montag', 'dienstag', 'mittwoch', 'donnerstag', 'freitag', 'samstag', 'sonntag',
+]);
+const ONE_ON_ONE = /(?<![\d:])1:1(?![\d:])/g;
+/**
+ * A clock time right before a month name: "15:30 December 12" is read by chrono as 30 December 2012,
+ * "at 11 Dec 12th" as 11 December. A ";" between them (same length) keeps the two apart.
+ */
+const MONTH_WORDS =
+  'jan(?:uary|uar)?|feb(?:ruary|ruar)?|mar(?:ch)?|mär(?:z)?|apr(?:il)?|may|mai|june?|juni|july?|juli|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|okt(?:ober)?|nov(?:ember)?|dec(?:ember)?|dez(?:ember)?';
+const TIME_THEN_MONTH = new RegExp(
+  `((?:\\d{1,2}[:.]\\d{2}|(?<![\\p{L}])at\\s+\\d{1,2})(?:\\s*(?:am|pm|uhr))?)\\s(?=\\s*(?:${MONTH_WORDS})(?![\\p{L}]))`,
+  'giu',
+);
+
+const REPEAT_KEYS = ['daily', 'weekdays', 'weekly', 'biweekly', 'monthly', 'everyDay', 'pluralDays'] as const;
+const UNTIL_DATE = new RegExp(
+  `\\s(?=(?:until|till|thru|through|bis(?:\\s+(?:zum|einschließlich))?)\\s+(?:\\d{1,2}(?:st|nd|rd|th|\\.)?\\s*(?:${MONTH_WORDS}|\\d{1,2}\\.)|(?:${MONTH_WORDS})(?![\\p{L}])))`,
+  'giu',
+);
+
+/**
+ * Masked text keeps its length, so positions still match the original. "#" rather than spaces:
+ * chrono lets a match start with whitespace, and a long run of it wins chrono's own overlap check.
+ */
+function maskForChrono(text: string, blocked: Range[], packs: LanguagePack[]): string {
+  let out = text
+    .replace(PART_OF_DAY, (m, prev: string) => (DAY_WORDS.has(prev.toLowerCase()) ? m : '#'.repeat(m.length)))
+    .replace(ONE_ON_ONE, '###')
+    .replace(TIME_THEN_MONTH, '$1;');
+  // "Mon–Fri 9:00–17:00 until 31 March": chrono reads "17:00 until 31 March" as one broken range and
+  // drops it. In a repeating event "until" always starts the end date, so it is kept apart.
+  if (packs.some((p) => REPEAT_KEYS.some((k) => p.repeat[k].test(text)))) out = out.replace(UNTIL_DATE, ';');
+  // Room numbers and links are never dates ("Room 2.1.05 December 12" must not become 2005).
+  for (const [a, b] of blocked) out = out.slice(0, a) + '#'.repeat(b - a) + out.slice(b);
+  return out;
+}
+
+/** "now" is a date to chrono, but in "Tickets on sale now!" it never means the event. */
+const NOT_A_DATE = /^(?:right\s+)?now$|^jetzt$|^sofort$|^gerade$/i;
+
+/**
+ * English without am/pm: "call at 4", "4:30" mean the afternoon. 1 to 7 o'clock becomes 13 to 19;
+ * "07:30" (a leading zero) is written as a 24-hour time and stays.
+ */
+function fixSmallHours(r: ParsedResult) {
+  const s = r.start as ParsedComponents & { assign(k: string, v: number): unknown };
+  if (!s.isCertain('hour') || s.isCertain('meridiem')) return;
+  const h = s.get('hour') ?? 0;
+  if (h < 1 || h > 7 || /(?<!\d)0\d[:.]\d{2}/.test(r.text)) return;
+  s.assign('hour', h + 12);
+  s.assign('meridiem', 1);
+  const e = r.end as (ParsedComponents & { assign(k: string, v: number): unknown }) | null;
+  if (e && e.isCertain('hour') && !e.isCertain('meridiem')) {
+    const eh = e.get('hour') ?? 0;
+    if (eh < 12 && eh + 12 > h + 12) {
+      e.assign('hour', eh + 12);
+      e.assign('meridiem', 1);
+    }
+  }
+}
+
+/**
+ * Runs every pack's chrono over the text and drops finds that are not really dates:
+ * pieces of a longer word ("fr" in "früh"), lengths ("for 15 min"), parts of the day used as a noun
+ * ("Board game night"), anything inside a room number or link. A trailing "Uhr" joins the time.
+ */
+/**
+ * chrono's German grammar sometimes reads "morgen" (tomorrow) after a dash or colon as "this morning".
+ * Text that starts with "morgen" and is not "heute morgen" always means tomorrow.
+ */
+function fixGermanTomorrow(r: ParsedResult, now: Date) {
+  if (!/^\s*morgen(?![\p{L}])/iu.test(r.text)) return;
+  const d = r.start.date();
+  if (d.toDateString() !== now.toDateString()) return;
+  const t = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+  for (const c of [r.start, r.end]) {
+    if (!c) continue;
+    const pc = c as ParsedComponents & { assign(k: string, v: number): unknown };
+    pc.assign('day', t.getDate());
+    pc.assign('month', t.getMonth() + 1);
+    pc.assign('year', t.getFullYear());
+  }
+}
+
+function collectHits(text: string, packs: LanguagePack[], now: Date, blocked: Range[]): Hit[] {
+  const out: Hit[] = [];
+  const masked = maskForChrono(text, blocked, packs);
+  packs.forEach((pack, rank) => {
+    for (const r of pack.chrono.parse(masked, now, { forwardDate: true })) {
+      const start = r.index + (r.text.length - r.text.trimStart().length);
+      if (NOT_A_DATE.test(r.text.trim())) continue;
+      fixGermanTomorrow(r, now);
+      if (pack.code === 'en') fixSmallHours(r);
+      let end = r.index + r.text.trimEnd().length;
+      if (/\p{L}/u.test(text[start - 1] ?? '') && /^\p{L}/u.test(r.text)) continue;
+      if (/\p{L}/u.test(text[end] ?? '') && /\p{L}$/u.test(r.text)) continue;
+      if (DURATION_ONLY.test(r.text)) continue;
+      const uhr = /^\s*Uhr(?![\p{L}])/iu.exec(text.slice(end));
+      if (uhr) end += uhr[0].length;
+      out.push({ r, pack, start, end, rank });
+    }
+  });
+  return out;
+}
 
 const dateKnown = (c: ParsedComponents) => c.isCertain('day') || c.isCertain('weekday') || c.isCertain('month');
 const timeKnown = (c: ParsedComponents) => c.isCertain('hour');
@@ -360,7 +517,9 @@ function findDuration(text: string, from: number, lines: Line[], packs: Language
   return null;
 }
 
-function keepLongest(hits: Hit[], lang: LanguagePack | null): Hit[] {
+function keepLongest(all: Hit[], lang: LanguagePack | null): Hit[] {
+  // A two-letter find from another language is a word here: German "do" (Thursday) in "can we do a call".
+  const hits = all.filter((h) => !lang || h.pack === lang || h.end - h.start > 3);
   const sorted = [...hits].sort(
     (a, b) =>
       b.end - b.start - (a.end - a.start) ||
@@ -401,19 +560,29 @@ const ROOM =
   /(?<![\p{L}\d])(?:room|rm\.|raum|hörsaal|seminarraum|lecture hall|building|gebäude|geb\.|lokale)\s*(?:[A-Z]{1,2}[.-]?)?\d[\w./-]*(?<![./-])/giu;
 const MEETING_URL =
   /https?:\/\/\S*(?:zoom\.us|teams\.microsoft\.com|teams\.live\.com|meet\.google\.com|webex\.com|whereby\.com|meet\.jit\.si)\S*/gi;
+/** "Lecture Hall A", "Hörsaal B": a hall named by one capital letter (case matters, so no /i). */
+const HALL = /(?<![\p{L}\d])(?:[Ll]ecture [Hh]all|[Hh]örsaal|Hall|Saal|Aula)[ ]+[A-Z](?![\p{L}\d])/gu;
 const PLACE_TAIL = /(?:[ ]+(?:of|de|du|am|an|der|des|von|und|the|&))+$/u;
 const WORD = `[\\p{Lu}\\d][\\p{L}\\d'’.&/-]*`;
+const POSSESSIVE = 'my|our|your|his|her|their|the';
+/** "at our office, Vesterbro 12": the address is the place, "our office" is just how it was said. */
+const VAGUE_LEAD = /^(?:my|our|your|his|her|their)\s+(?:office|place|house|home|flat|apartment)s?,\s+(?=\S)/i;
 
 function findLoosePlace(text: string, packs: LanguagePack[], hits: Hit[]): Place | null {
   const found: { place: Place; at: number }[] = [];
+  const venues = packs.flatMap((p) => p.venues);
+  const venue = venues.length ? `(?:${words(venues)})(?![\\p{L}])` : '(?!)';
+  const piece = `(?:${WORD}|${venue})`;
+  // "at Nordkraft, Aalborg", "at our office, Vesterbro 12, 3rd floor": comma-separated capitalised parts.
+  const more = `(?:,[ ]+${WORD}(?:[ ]+${piece})*)*`;
   for (const p of packs) {
     for (const prep of p.locationPrepositions) {
       const loose = prep === 'in' && p.code === 'en';
       const re =
         prep === '@'
-          ? new RegExp(`@[ ]*([\\p{L}\\d][\\p{L}\\d'’.&/-]*(?:[ ]+${WORD})*)`, 'gu')
+          ? new RegExp(`@[ ]*([\\p{L}\\d][\\p{L}\\d'’.&/-]*(?:[ ]+${piece})*)`, 'gu')
           : new RegExp(
-              `(?<![\\p{L}\\d])${anyCase(prep)}[ ]+((?:(?:the|der|die|das|dem|den)[ ]+)?${WORD}(?:[ ]+(?:${WORD}|of|de|du|am|an|der|des|von|und|&))*)`,
+              `(?<![\\p{L}\\d])${anyCase(prep)}[ ]+((?:(?:the|der|die|das|dem|den)[ ]+)?${WORD}(?:[ ]+(?:${piece}|of|de|du|am|an|der|des|von|und|&))*${more}|(?:${POSSESSIVE})[ ]+(?:[\\p{L}'’-]+[ ]+)?${venue}${more})`,
               'gu',
             );
       for (const m of text.matchAll(re)) {
@@ -429,6 +598,16 @@ function findLoosePlace(text: string, packs: LanguagePack[], hits: Hit[]): Place
         const lead = value.length - value.trimStart().length;
         value = value.trim();
         valueStart += lead;
+        const article = /^(?:the|der|die|das|dem|den)\s+/i.exec(value);
+        if (article) {
+          value = value.slice(article[0].length);
+          valueStart += article[0].length;
+        }
+        const vague = VAGUE_LEAD.exec(value);
+        if (vague) {
+          value = value.slice(vague[0].length);
+          valueStart += vague[0].length;
+        }
         valueEnd = valueStart + value.length;
         const firstWord = value.replace(/^(?:the|der|die|das|dem|den)\s+/i, '').split(/\s+/)[0] ?? '';
         if (!/\p{L}/u.test(value) || packs.some((q) => q.calendarWords.test(firstWord))) continue;
@@ -443,12 +622,48 @@ function findLoosePlace(text: string, packs: LanguagePack[], hits: Hit[]): Place
   return found[0]?.place ?? null;
 }
 
+const NAME_LIST = new RegExp(`^${WORD}(?:[ ]+${WORD})*(?:,[ ]+${WORD}(?:[ ]+${WORD})*)*$`, 'u');
+
+/**
+ * A place written without a preposition, the way event pages and portals do it:
+ * "Probe: Do 10.12. 19:30–21:30, Gemeindesaal" or a line "Gammeltorv, Aalborg" right under the date line.
+ */
+function findPlaceAfterWhen(text: string, lines: Line[], used: Hit[], packs: LanguagePack[]): Place | null {
+  const last = used.at(-1);
+  if (!last) return null;
+  const li = lineIndexAt(lines, last.start);
+  const line = lines[li];
+  const ok = (v: string) =>
+    NAME_LIST.test(v) && v.length <= 50 && !packs.some((p) => p.greeting.test(v) || p.calendarWords.test(v.split(/[\s,]/)[0]));
+
+  // Only when the title already sits before the date: "Fri 3pm, Team Review" names the event, not a place.
+  const firstOnLine = used.find((h) => h.start >= line.start) ?? last;
+  const titleBefore = /\p{L}{2}/u.test(text.slice(line.start, firstOnLine.start));
+  const after = text.slice(last.end, line.end);
+  const m = /^\s*[,·|]\s*(.+?)\s*$/u.exec(after);
+  if (m && titleBefore && ok(m[1])) {
+    const valueEnd = last.end + after.trimEnd().length;
+    return { value: m[1], cut: [last.end, valueEnd], confidence: 'low' };
+  }
+  const nextLines = lines.slice(li + 1).filter((l) => l.text.trim());
+  const next = nextLines[0];
+  const titleAbove = li > 0 && lines.slice(0, li).some((l) => /\p{L}{2}/u.test(l.text));
+  if (next && titleAbove && nextLines.length === 1 && !used.some((h) => h.start >= next.start) && ok(next.text.trim())) {
+    const lead = next.text.length - next.text.trimStart().length;
+    return { value: next.text.trim(), cut: [next.start + lead, next.end], confidence: 'low' };
+  }
+  return null;
+}
+
 // ----------------------------------------------------------------------------------------------
 // Title and description
 // ----------------------------------------------------------------------------------------------
 
 // Stands in for cut-out text while a title is tidied; never occurs in real input.
 const MARK = '\u0001';
+
+/** A sentence ends at . ! ? before a capital, but not after "Prof.", "Dr.", "St." and the like. */
+const SENTENCE_END = /(?<!(?:^|[\s(])(?:prof|dr|st|mr|mrs|ms|nr|str|ca|bzw|inkl|evtl|z\.b|u\.a|vs|etc|hr|fr|jr|sr)\.)(?<=[.!?])\s+(?=\p{Lu})/iu;
 
 function cleanTitle(text: string, from: number, to: number, cuts: Range[], packs: LanguagePack[]) {
   let s = '';
@@ -462,6 +677,14 @@ function cleanTitle(text: string, from: number, to: number, cuts: Range[], packs
     prev = s;
     s = s.replace(edge, '');
   }
+  // "football [tomorrow 18:00] @ [Hasseris court], bring a ball": a lower-case clause after a cut piece
+  // is an instruction, not part of the name. It moves to the description.
+  let clause = '';
+  const tailClause = new RegExp(`${MARK}\\s*,\\s*(\\p{Ll}[^${MARK}]*?\\s[^${MARK}]*)$`, 'u').exec(s);
+  if (tailClause) {
+    clause = tailClause[1].trim();
+    s = s.slice(0, tailClause.index + 1);
+  }
   s = s
     .replaceAll(MARK, ' ')
     .replace(/\(\s*\)|\[\s*\]/g, ' ')
@@ -469,6 +692,13 @@ function cleanTitle(text: string, from: number, to: number, cuts: Range[], packs
     .replace(/([(])\s+/g, '$1')
     .replace(/\s{2,}/g, ' ')
     .trim();
+
+  // "I hope you're doing well! I'd like to invite you to ...": small talk is never the title.
+  for (;;) {
+    const first = s.split(SENTENCE_END)[0];
+    if (first === s || !packs.some((p) => p.pleasantry.test(first))) break;
+    s = s.slice(first.length).trim();
+  }
 
   let hadNoise = false;
   for (const p of packs) {
@@ -479,26 +709,40 @@ function cleanTitle(text: string, from: number, to: number, cuts: Range[], packs
     }
   }
   s = s.replace(/^(?:deadline|due|frist)\s*[:\-–]\s*/i, '');
-  s = s.replace(/^(?:our|my|your|the|unser(?:e|en)?|mein(?:e|en)?)\s+(?=\S)/i, (m) => (hadNoise ? '' : m));
+  // "Reminder: my dentist appointment" -> "Dentist appointment". "Your flight" keeps "your": it says whose.
+  s = s.replace(/^(?:our|my|unser(?:e|en)?|mein(?:e|en)?)\s+(?=\S)/i, (m) => (hadNoise ? '' : m));
 
-  // Trailing connectors and punctuation: "Meeting findet statt" -> "Meeting", "Abgabe am" -> "Abgabe".
-  const tail = new RegExp(`(?:[\\s,;:–—|/@·•*-]+|(?<![\\p{L}])(?:${words(packs.flatMap((p) => p.edgeWords))}))$`, 'iu');
-  for (let prev = ''; prev !== s; ) {
-    prev = s;
-    s = s.replace(tail, '').trimEnd();
-  }
-  s = s.replace(/^[\s,;:–—|/@·•*.-]+/, '');
-
-  // One sentence is enough for a title; the rest stays in the description.
+  // One sentence is enough for a title; the rest stays in the description, punctuation and all.
   let shortened = false;
   let rest = '';
-  const firstSentence = s.split(/(?<=[.!?])\s+(?=\p{Lu})/u)[0];
+  const firstSentence = s.split(SENTENCE_END)[0];
   if (firstSentence !== s) {
     rest = s.slice(firstSentence.length).trim();
     s = firstSentence;
     shortened = true;
   }
-  s = s.replace(/[.]$/, '');
+
+  // Trailing connectors, punctuation and emoji: "Meeting findet statt." -> "Meeting", "Movie night 🍿" -> "Movie night".
+  const tail = new RegExp(
+    `(?:[\\s,;:–—|/@·•*.!?\\p{Extended_Pictographic}\\u{FE0F}\\u{200D}-]+|(?<![\\p{L}])(?:${words(packs.flatMap((p) => p.edgeWords))}))$`,
+    'iu',
+  );
+  for (let prev = ''; prev !== s; ) {
+    prev = s;
+    s = s.replace(tail, '').trimEnd();
+  }
+  s = s.replace(/^[\s,;:–—|/@·•*.\p{Extended_Pictographic}\u{FE0F}-]+/u, '');
+  if (clause) rest = rest ? `${rest} ${clause}` : clause;
+  s = s.replace(/[.!?]+$/, '').trim();
+  // "The exam in Machine Learning" -> "Exam in Machine Learning"; "Der Elternabend" -> "Elternabend".
+  for (const p of packs) {
+    const a = p.leadingArticle.re.exec(s);
+    if (a && s.slice(a[0].length).split(/\s+/).length <= p.leadingArticle.maxWords) {
+      s = s.slice(a[0].length);
+      break;
+    }
+  }
+  for (const p of packs) for (const [re, to] of p.phrases) if (re.test(s)) s = to;
   if (s.length > 70) {
     s = s.slice(0, 64).replace(/\s+\S*$/, '') + '…';
     shortened = true;
@@ -643,5 +887,6 @@ function emptyEvent(): ParsedEvent {
     spans: [],
     confidence: { title: 'low', when: 'low', location: 'low' },
     lang: null,
+    repeat: null,
   };
 }

@@ -22,6 +22,42 @@ fn take_capture(state: State<'_, Capture>) -> Option<String> {
     state.0.lock().ok()?.take()
 }
 
+/// Largest calendar feed we read (a busy Google calendar over several years is around 1-3 MB).
+const MAX_FEED_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Downloads a calendar subscription (the secret iCal link of a Google or Outlook calendar).
+/// Only https, at most MAX_FEED_BYTES, and only an answer that really is a calendar. The web view
+/// cannot fetch these itself: Google and Outlook do not allow cross-origin requests.
+#[tauri::command]
+async fn fetch_ics(url: String) -> Result<String, String> {
+    let url = url.trim().replacen("webcal://", "https://", 1);
+    if !url.starts_with("https://") {
+        return Err("Only https:// calendar links are supported.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        use std::io::Read;
+        let resp = ureq::get(&url)
+            .timeout(std::time::Duration::from_secs(25))
+            .set("User-Agent", "SMAC-calendar")
+            .call()
+            .map_err(|e| match e {
+                ureq::Error::Status(code, _) => format!("The calendar server answered {code}. Is the link still valid?"),
+                other => format!("Could not reach the calendar: {other}"),
+            })?;
+        let mut body = String::new();
+        resp.into_reader()
+            .take(MAX_FEED_BYTES)
+            .read_to_string(&mut body)
+            .map_err(|e| format!("Could not read the calendar: {e}"))?;
+        if !body.contains("BEGIN:VCALENDAR") {
+            return Err("That link did not return a calendar (.ics).".into());
+        }
+        Ok(body)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -37,7 +73,7 @@ pub fn run() {
         .plugin(tauri_plugin_sql::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .invoke_handler(tauri::generate_handler![take_capture])
+        .invoke_handler(tauri::generate_handler![take_capture, fetch_ics])
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(

@@ -37,7 +37,7 @@
   --shadow-lg: 0 18px 40px -18px rgb(22 22 20 / 40%);
   --shadow-float: 0 24px 60px -20px rgb(22 22 20 / 45%), 0 2px 6px rgb(22 22 20 / 8%);
 
-  --hour: 52px;          /* height of one hour in the week grid */
+  --hour: 64px;          /* height of one hour in the week grid */
   --gutter: 56px;        /* hour labels column */
 
   color-scheme: light;

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
-  addDays, formatDayShort, formatMonthYear, formatTime, formatWeekday, relative, relativeDay, sameDay, startOfDay,
-  startOfMonth, startOfWeek,
+  addDays, formatDayShort, formatMonthYear, formatTime, formatWeekday, sameDay, startOfDay, startOfMonth, startOfWeek,
+  timeLeft,
 } from '../lib/dates';
 import type { CalendarEvent } from '../lib/model';
 import { colorOf } from '../lib/model';
@@ -21,7 +21,8 @@ export function Sidebar({ weekStart, events, now, onPickDay, onOpen }: Props) {
       events
         .filter((e) => e.kind === 'event' && new Date(e.end) >= now)
         .sort((a, b) => +new Date(a.start) - +new Date(b.start))
-        .slice(0, 5),
+        .filter(firstOfSeries())
+        .slice(0, 20),
     [events, now],
   );
   const deadlines = useMemo(
@@ -29,7 +30,8 @@ export function Sidebar({ weekStart, events, now, onPickDay, onOpen }: Props) {
       events
         .filter((e) => e.kind === 'deadline' && dueAt(e) >= startOfDay(now))
         .sort((a, b) => +dueAt(a) - +dueAt(b))
-        .slice(0, 6),
+        .filter(firstOfSeries())
+        .slice(0, 20),
     [events, now],
   );
 
@@ -38,33 +40,41 @@ export function Sidebar({ weekStart, events, now, onPickDay, onOpen }: Props) {
       <MiniMonth weekStart={weekStart} events={events} now={now} onPickDay={onPickDay} />
 
       <section>
-        <div className="side-title">Deadlines</div>
+        <div className="side-title">
+          Deadlines{deadlines.length > 3 && <span className="count">{deadlines.length}</span>}
+        </div>
         <div className="list">
           {deadlines.length === 0 && <div className="list-empty">No deadlines ahead. Nice.</div>}
-          {deadlines.map((e) => (
-            <button key={e.id} className="list-item" style={{ ['--c' as string]: colorOf(e) }} onClick={() => onOpen(e)}>
-              <span className="bar" />
-              <span>
-                <b>{e.title}</b>
-                <small>{formatDayShort(new Date(e.start))}{e.allDay ? '' : ` · ${formatTime(new Date(e.start))}`}</small>
-              </span>
-              <span className="when-chip">{e.allDay ? relativeDay(new Date(e.start), now) : relative(new Date(e.start), now)}</span>
-            </button>
-          ))}
+          {deadlines.map((e) => {
+            const left = timeLeft(dueAt(e), now);
+            const urgent = !left || dueAt(e).getTime() - now.getTime() < 86_400_000;
+            return (
+              <button key={e.id} className="list-item" style={{ ['--c' as string]: colorOf(e) }} onClick={() => onOpen(e)} title={e.title}>
+                <span className="bar" />
+                <span className="text">
+                  <b>{e.title}</b>
+                  <small>{formatDayShort(new Date(e.start))}{e.allDay ? ' · end of day' : ` · ${formatTime(new Date(e.start))}`}</small>
+                </span>
+                <span className={`when-chip ${urgent ? 'urgent' : ''}`}>{left ? `${left} left` : 'overdue'}</span>
+              </button>
+            );
+          })}
         </div>
       </section>
 
       <section>
-        <div className="side-title">Up next</div>
+        <div className="side-title">
+          Up next{upcoming.length > 3 && <span className="count">{upcoming.length}</span>}
+        </div>
         <div className="list">
           {upcoming.length === 0 && <div className="list-empty">Nothing coming up.</div>}
           {upcoming.map((e) => {
             const s = new Date(e.start);
             const live = s <= now && new Date(e.end) > now;
             return (
-              <button key={e.id} className="list-item" style={{ ['--c' as string]: colorOf(e) }} onClick={() => onOpen(e)}>
+              <button key={e.id} className="list-item" style={{ ['--c' as string]: colorOf(e) }} onClick={() => onOpen(e)} title={e.title}>
                 <span className="bar" />
-                <span>
+                <span className="text">
                   <b>{e.title}</b>
                   <small>
                     {formatDayShort(s)}
@@ -72,7 +82,7 @@ export function Sidebar({ weekStart, events, now, onPickDay, onOpen }: Props) {
                     {e.location ? ` · ${e.location}` : ''}
                   </small>
                 </span>
-                <span className="when-chip">{live ? 'now' : relative(s, now)}</span>
+                <span className="when-chip">{live ? 'now' : `in ${timeLeft(s, now)}`}</span>
               </button>
             );
           })}
@@ -81,6 +91,12 @@ export function Sidebar({ weekStart, events, now, onPickDay, onOpen }: Props) {
     </aside>
   );
 }
+
+/** A repeating event shows once in a list: its next occurrence. Use on a list sorted by time. */
+const firstOfSeries = () => {
+  const seen = new Set<string>();
+  return (e: CalendarEvent) => !e.seriesId || (!seen.has(e.seriesId) && !!seen.add(e.seriesId));
+};
 
 /** When a deadline actually runs out: the end of its day if it has no time. */
 const dueAt = (e: CalendarEvent) => (e.allDay ? addDays(startOfDay(new Date(e.start)), 1) : new Date(e.start));

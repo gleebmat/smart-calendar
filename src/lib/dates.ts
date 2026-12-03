@@ -84,6 +84,20 @@ export function relative(target: Date, now = new Date()): string {
   return `in ${days} days`;
 }
 
+/**
+ * Time left, always to the hour: "45 min", "5 h 20 min", "1 d 6 h", "12 d". Null once it has passed.
+ * Used by the sidebar so a deadline says how long is left, not just which day.
+ */
+export function timeLeft(target: Date, now = new Date()): string | null {
+  const min = Math.floor((target.getTime() - now.getTime()) / 60_000);
+  if (min < 0) return null;
+  if (min < 60) return `${Math.max(1, min)} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return min % 60 && h < 10 ? `${h} h ${min % 60} min` : `${h} h`;
+  const d = Math.floor(h / 24);
+  return d < 7 && h % 24 ? `${d} d ${h % 24} h` : `${d} d`;
+}
+
 /** For all-day items: "today", "tomorrow", "in 4 days", "overdue". */
 export function relativeDay(day: Date, now = new Date()): string {
   const days = Math.round((startOfDay(day).getTime() - startOfDay(now).getTime()) / DAY_MS);

@@ -5,13 +5,19 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { normalize, parseEvent, parseWhen } from '../parser';
-import type { EventKind, Span, SpanRole } from '../parser';
+import { normalize, occurrences, parseEvent, parseWhen } from '../parser';
+import type { EventKind, Repeat, Span, SpanRole } from '../parser';
 import { addMinutes, formatWhen, startOfDay } from '../lib/dates';
-import type { CalendarEvent, ColorKey } from '../lib/model';
-import { COLOR_KEYS, COLORS, defaultColor } from '../lib/model';
+import type { CalendarEvent, ColorKey, EventDraft } from '../lib/model';
+import { COLOR_KEYS, COLORS, autoColor, newId } from '../lib/model';
+import { describeRepeat } from '../lib/repeatText';
 import { store } from '../lib/store';
+import { buildSuggestions } from '../lib/suggest';
+import { sourceLabel } from '../lib/subscriptions';
 import { Icon } from './Icon';
+import { RepeatField } from './RepeatField';
+import { SuggestInput } from './SuggestInput';
+import { WhenPicker } from './WhenPicker';
 
 export interface QuickAddProps {
   /** Text captured from another app, or typed into the capture bar. */
@@ -24,14 +30,14 @@ export interface QuickAddProps {
   onSaved: (ev: CalendarEvent) => void;
 }
 
-type Field = 'title' | 'when' | 'location' | 'description' | 'kind' | 'color';
+type Field = 'title' | 'when' | 'location' | 'description' | 'kind' | 'color' | 'repeat';
 
 export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }: QuickAddProps) {
   const [source, setSource] = useState(() => (existing ? existing.source : normalize(initialText)));
   const parsed = useMemo(() => parseEvent(source), [source]);
 
   const [touched, setTouched] = useState<Set<Field>>(
-    () => new Set<Field>(existing ? ['title', 'when', 'location', 'description', 'kind', 'color'] : []),
+    () => new Set<Field>(existing ? ['title', 'when', 'location', 'description', 'kind', 'color', 'repeat'] : []),
   );
   const touch = (f: Field) => setTouched((t) => (t.has(f) ? t : new Set(t).add(f)));
 
@@ -48,6 +54,18 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
   const [whenBad, setWhenBad] = useState(false);
   const [missingWhen, setMissingWhen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [repeat, setRepeat] = useState<Repeat | null>(existing ? null : parsed.repeat);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [suggestions, setSuggestions] = useState(() => buildSuggestions([]));
+  const series = existing?.seriesId ? existing : null;
+
+  useEffect(() => {
+    let alive = true;
+    void store.all().then((evs) => alive && setSuggestions(buildSuggestions(evs)));
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // Re-fill untouched fields whenever the source text changes.
   const firstRun = useRef(true);
@@ -62,6 +80,7 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
     if (!touched.has('description')) setDescription(next.description);
     if (!touched.has('kind')) setKind(next.kind);
     if (!touched.has('color') && !touched.has('kind')) setColor(next.color);
+    if (!touched.has('repeat')) setRepeat(parsed.repeat);
     if (!touched.has('when')) {
       setStart(next.start);
       setEnd(next.end);
@@ -115,10 +134,20 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
     setEnd(kind === 'deadline' ? r.start : r.end);
   }
 
+  function onPick(s: Date, e: Date, isAllDay: boolean) {
+    touch('when');
+    setWhenText(null);
+    setWhenBad(false);
+    setMissingWhen(false);
+    setStart(s);
+    setAllDay(isAllDay);
+    setEnd(kind === 'deadline' ? s : e);
+  }
+
   function setKindTo(k: EventKind) {
     touch('kind');
     setKind(k);
-    if (!touched.has('color')) setColor(defaultColor(k));
+    if (!touched.has('color')) setColor(autoColor(title, k));
     if (!start) return;
     if (k === 'deadline') setEnd(start);
     else if (!allDay && (!end || end.getTime() === start.getTime())) setEnd(addMinutes(start, 60));
@@ -140,18 +169,19 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
     }
   }
 
-  async function save() {
+  async function save(scope: 'one' | 'following' = 'one') {
     if (!start) {
       setMissingWhen(true);
       whenRef.current?.focus();
       return;
     }
     const finalEnd = kind === 'deadline' ? start : (end ?? start);
-    const ev = await store.save({
+    const duration = Math.max(0, finalEnd.getTime() - start.getTime());
+    const draft: EventDraft = {
       id: existing?.id,
       title: title.trim() || parsed.title || 'New event',
       start: start.toISOString(),
-      end: (finalEnd < start ? start : finalEnd).toISOString(),
+      end: new Date(start.getTime() + duration).toISOString(),
       allDay,
       kind,
       location: location.trim(),
@@ -160,17 +190,51 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
       source,
       externalId: existing?.externalId,
       externalSource: existing?.externalSource,
-    });
+      seriesId: existing?.seriesId,
+      repeatLabel: existing?.repeatLabel,
+    };
+
+    // A new repeating event: every occurrence becomes an event of its own, tied by seriesId.
+    if (repeat && !series) {
+      const seriesId = newId();
+      const repeatLabel = describeRepeat(repeat, start);
+      const [first, ...rest] = occurrences(start, repeat).map((d) => ({
+        ...draft,
+        id: undefined,
+        seriesId,
+        repeatLabel,
+        start: d.toISOString(),
+        end: new Date(d.getTime() + duration).toISOString(),
+      }));
+      const ev = await store.save({ ...(first ?? draft), id: existing?.id, seriesId, repeatLabel });
+      if (rest.length) await store.putMany(rest.map((r) => ({ ...r, id: newId() })));
+      onSaved(ev);
+      return;
+    }
+
+    // Editing one occurrence of a series and applying it to the rest: same fields, same shift in time.
+    if (series && scope === 'following') {
+      const shift = start.getTime() - new Date(series.start).getTime();
+      const others = (await store.all()).filter((e) => e.seriesId === series.seriesId && e.start > series.start);
+      await store.putMany(
+        others.map((e) => {
+          const s = new Date(new Date(e.start).getTime() + shift);
+          return { ...e, ...draft, id: e.id, source: e.source, start: s.toISOString(), end: new Date(s.getTime() + duration).toISOString() };
+        }),
+      );
+    }
+    const ev = await store.save(draft);
     onSaved(ev);
   }
 
-  async function remove() {
+  async function remove(scope: 'one' | 'following' = 'one') {
     if (!existing) return;
     if (!confirmDelete) {
       setConfirmDelete(true);
       return;
     }
-    await store.remove(existing.id);
+    if (scope === 'following' && existing.seriesId) await store.removeSeries(existing.seriesId, existing.start);
+    else await store.remove(existing.id);
     onClose();
   }
 
@@ -218,50 +282,80 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
       )}
 
       <div className="qa-fields">
-        <label className={`field title ${lowFields.has('title') ? 'low' : ''}`}>
+        <div className={`field title ${lowFields.has('title') ? 'low' : ''}`}>
           <span className="field-label">Title</span>
-          <input
-            ref={titleRef}
+          <SuggestInput
+            inputRef={titleRef}
             value={title}
             placeholder="What is it?"
-            onChange={(e) => {
+            suggestions={suggestions.titles}
+            unsure={lowFields.has('title')}
+            onChange={(v) => {
               touch('title');
-              setTitle(e.target.value);
+              setTitle(v);
+              if (!touched.has('color')) setColor(autoColor(v, kind));
             }}
           />
           {lowFields.has('title') && <span className="check">check</span>}
-        </label>
+        </div>
 
-        <label className={`field with-hint ${lowFields.has('when') || missingWhen ? 'low' : ''}`}>
+        <div className={`field with-hint when-field ${lowFields.has('when') || missingWhen ? 'low' : ''}`}>
           <span className="field-label">When</span>
           <input
             ref={whenRef}
             value={whenDisplay}
-            placeholder="e.g. fri 14:00-15:30, morgen 9 Uhr"
+            placeholder="Pick below, or type: fri 14:00, morgen 9 Uhr"
+            spellCheck={false}
             onChange={(e) => onWhenInput(e.target.value)}
-            onFocus={(e) => e.target.select()}
-            onBlur={() => !whenBad && setWhenText(null)}
+            onFocus={(e) => {
+              e.target.select();
+              setPickerOpen(true);
+            }}
+            onBlur={() => {
+              if (!whenBad) setWhenText(null);
+              setPickerOpen(false);
+            }}
           />
+          <button
+            type="button"
+            className={`picker-toggle ${pickerOpen ? 'on' : ''}`}
+            aria-label="Pick date and time"
+            tabIndex={-1}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              if (pickerOpen) setPickerOpen(false);
+              else whenRef.current?.focus();
+            }}
+          >
+            <Icon name="cal" />
+          </button>
           {whenText !== null && (
             <span className={`when-preview ${whenBad ? 'bad' : ''}`}>
               {whenBad ? "can't read that" : `→ ${formatWhen(start, end, allDay, kind === 'deadline')}`}
             </span>
           )}
           {whenText === null && missingWhen && <span className="check">when is it?</span>}
-        </label>
+          {pickerOpen && (
+            <div className="field-panel">
+              <WhenPicker start={start} end={end} allDay={allDay} deadline={kind === 'deadline'} now={new Date()} onChange={onPick} />
+            </div>
+          )}
+        </div>
 
-        <label className={`field ${lowFields.has('location') ? 'low' : ''}`}>
+        <div className={`field ${lowFields.has('location') ? 'low' : ''}`}>
           <span className="field-label">Where</span>
-          <input
+          <SuggestInput
             value={location}
             placeholder="Room, address or link"
-            onChange={(e) => {
+            suggestions={suggestions.places}
+            unsure={lowFields.has('location')}
+            onChange={(v) => {
               touch('location');
-              setLocation(e.target.value);
+              setLocation(v);
             }}
           />
           {lowFields.has('location') && <span className="check">check</span>}
-        </label>
+        </div>
 
         <div className="field">
           <span className="field-label">Type</span>
@@ -299,6 +393,23 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
           </div>
         </div>
 
+        {series ? (
+          <div className="field">
+            <span className="field-label">Repeat</span>
+            <span className="repeat-summary">{series.repeatLabel ?? 'Part of a series'}</span>
+          </div>
+        ) : (
+          <RepeatField
+            value={repeat}
+            start={start}
+            now={new Date()}
+            onChange={(r) => {
+              touch('repeat');
+              setRepeat(r);
+            }}
+          />
+        )}
+
         <label className="field">
           <span className="field-label">Notes</span>
           <textarea
@@ -316,17 +427,38 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
 
       <div className="qa-foot">
         <span className="hints">
-          <kbd>↵</kbd> save <kbd>Esc</kbd> close
+          {existing?.externalSource?.startsWith('sub:') ? (
+            <span className="synced-note">Synced from {sourceLabel(existing.externalSource)}: edit it there, changes here are replaced at the next sync.</span>
+          ) : (
+            <>
+              <kbd>↵</kbd> save <kbd>Esc</kbd> close
+            </>
+          )}
         </span>
         <span className="spacer" />
-        {existing && (
-          <button className={`btn btn-sm btn-danger ${confirmDelete ? 'confirm' : ''}`} onClick={remove}>
+        {existing && !(series && confirmDelete) && (
+          <button className={`btn btn-sm btn-danger ${confirmDelete ? 'confirm' : ''}`} onClick={() => void remove()}>
             <Icon name="trash" />
             {confirmDelete ? 'Really delete?' : 'Delete'}
           </button>
         )}
+        {series && confirmDelete && (
+          <>
+            <button className="btn btn-sm btn-danger confirm" onClick={() => void remove('one')}>
+              Delete this one
+            </button>
+            <button className="btn btn-sm btn-danger confirm" onClick={() => void remove('following')}>
+              This and following
+            </button>
+          </>
+        )}
+        {series && !confirmDelete && (
+          <button className="btn btn-sm" onClick={() => void save('following')} title="Apply the changes to this and every later occurrence">
+            Save all following
+          </button>
+        )}
         <button className="btn btn-primary" onClick={() => void save()}>
-          {existing ? 'Save' : kind === 'deadline' ? 'Add deadline' : 'Add event'}
+          {existing ? (series ? 'Save this one' : 'Save') : repeat ? `Add ${repeatCount(repeat, start)} events` : kind === 'deadline' ? 'Add deadline' : 'Add event'}
         </button>
       </div>
     </div>
@@ -334,6 +466,11 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
 }
 
 // ------------------------------------------------------------------------------------------------
+
+/** How many events a repeat rule will create from this start (shown on the button before saving). */
+function repeatCount(r: Repeat, start: Date | null): number {
+  return start ? occurrences(start, r).length : 0;
+}
 
 function fromParsed(p: ReturnType<typeof parseEvent>, slot?: QuickAddProps['slot']) {
   const useSlot = !p.start && slot;
@@ -345,7 +482,7 @@ function fromParsed(p: ReturnType<typeof parseEvent>, slot?: QuickAddProps['slot
     kind: p.kind,
     location: p.location,
     description: p.description,
-    color: defaultColor(p.kind),
+    color: autoColor(p.title, p.kind),
   };
 }
 

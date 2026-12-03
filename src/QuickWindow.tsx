@@ -19,22 +19,32 @@ export function QuickWindow() {
       setSession({ key: 1, text: new URLSearchParams(location.search).get('text') ?? '' });
       return;
     }
+    // Listeners are registered asynchronously, so the cleanup may run before they exist (React runs
+    // this effect twice in development). A second, stale listener would call take_capture again,
+    // get nothing, and overwrite the captured text with an empty card.
+    let disposed = false;
     const offs: (() => void)[] = [];
+    const keep = (off: () => void) => (disposed ? off() : offs.push(off));
     (async () => {
       const { invoke } = await import('@tauri-apps/api/core');
       const { listen } = await import('@tauri-apps/api/event');
       const { getCurrentWindow } = await import('@tauri-apps/api/window');
       const take = async () => {
+        if (disposed) return;
         const text = await invoke<string | null>('take_capture');
+        if (disposed || text === null) return; // null: already taken, nothing new to show
         applyTheme(initialTheme());
-        setSession({ key: Date.now(), text: text ?? '' });
+        setSession({ key: Date.now(), text });
       };
       await take();
-      offs.push(await listen('smac:capture', take));
+      keep(await listen('smac:capture', take));
       // Clicking anywhere else dismisses the card, like a launcher.
-      offs.push(await getCurrentWindow().onFocusChanged(({ payload }) => !payload && void hide()));
+      keep(await getCurrentWindow().onFocusChanged(({ payload }) => !payload && void hide()));
     })();
-    return () => offs.forEach((f) => f());
+    return () => {
+      disposed = true;
+      offs.forEach((f) => f());
+    };
   }, []);
 
   // Size the window to the card so nothing around it catches clicks.

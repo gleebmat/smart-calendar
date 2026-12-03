@@ -20,6 +20,8 @@ tauri-plugin-log = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"
+# Calendar subscriptions (Google, Outlook): a small blocking HTTPS client with rustls.
+ureq = "2"
 
 # Desktop only: the system-wide shortcut, the tray, and reading the selection from other apps.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

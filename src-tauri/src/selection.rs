@@ -34,7 +34,9 @@ fn copy_selection() -> Option<String> {
     let saved_image = if saved_text.is_none() { cb.get_image().ok() } else { None };
 
     // Empty it, so that anything showing up afterwards must be the selection.
-    let _ = cb.clear();
+    if let Err(e) = cb.clear() {
+        log::warn!("selection: cannot clear the clipboard: {e}");
+    }
 
     // The user is still holding the shortcut keys. A short pause lets E come up first.
     sleep(Duration::from_millis(60));
@@ -50,6 +52,8 @@ fn copy_selection() -> Option<String> {
             }
         }
     }
+
+    log::info!("selection: copied {} chars", grabbed.as_ref().map_or(0, |t| t.chars().count()));
 
     // Put the clipboard back.
     match (saved_text, saved_image) {
@@ -82,12 +86,15 @@ fn send_copy() {
     #[cfg(target_os = "linux")]
     let (modifier, c) = (Key::Control, Key::Unicode('c'));
 
-    // Shift or Alt still held down would turn Ctrl+C into something else.
-    let _ = enigo.key(Key::Shift, Direction::Release);
-    let _ = enigo.key(Key::Alt, Direction::Release);
-    let _ = enigo.key(modifier, Direction::Press);
-    let _ = enigo.key(c, Direction::Click);
-    let _ = enigo.key(modifier, Direction::Release);
+    // No key-up for Shift or Alt here: they are not part of the shortcut, and on Windows a lone
+    // Alt key-up puts an app with a menu bar (Notepad, Explorer) into menu mode, which eats the copy.
+    let sent = enigo
+        .key(modifier, Direction::Press)
+        .and_then(|_| enigo.key(c, Direction::Click))
+        .and_then(|_| enigo.key(modifier, Direction::Release));
+    if let Err(e) = sent {
+        log::warn!("selection: cannot send the copy keys: {e}");
+    }
 }
 
 fn non_empty(text: String) -> Option<String> {
