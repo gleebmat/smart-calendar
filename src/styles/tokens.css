@@ -1,0 +1,76 @@
+/* =====================================================================
+   THEME: change the look of the whole app here.
+   Same language as the hackathon booking app: warm paper, ink, one blue
+   accent, small radii, springy motion. Dark theme below.
+   ===================================================================== */
+:root {
+  --font-body: "Instrument Sans Variable", "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --brand: #2f5be0;
+  --brand-ink: #ffffff;
+
+  --ok: #23865a;
+  --warn: #c98512;
+  --danger: #b42318;
+  --deadline: #c2415d;
+
+  --bg: #f3f5f8;
+  --surface: #f9fbff;
+  --surface-2: #eef1f5;
+  --surface-3: #e2e7ee;
+  --border: #e1e5ec;
+  --grid-line: #e6e9ef;
+  --text: #2a2420;
+  --muted: #6d685d;
+
+  --radius-lg: 10px;
+  --radius: 6px;
+  --radius-sm: 4px;
+
+  --speed: 200ms;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --ease-bounce: cubic-bezier(.3, 1.3, .6, 1);
+  --spring: cubic-bezier(.2, 1.15, .35, 1);
+
+  --shadow-sm: 0 1px 0 rgb(22 22 20 / 6%);
+  --shadow: 0 6px 18px -10px rgb(22 22 20 / 30%);
+  --shadow-lg: 0 18px 40px -18px rgb(22 22 20 / 40%);
+  --shadow-float: 0 24px 60px -20px rgb(22 22 20 / 45%), 0 2px 6px rgb(22 22 20 / 8%);
+
+  --hour: 52px;          /* height of one hour in the week grid */
+  --gutter: 56px;        /* hour labels column */
+
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --brand: #6b8cff;
+  --brand-ink: #0d1020;
+  --ok: #4cc38a;
+  --warn: #e3a64a;
+  --danger: #f07167;
+  --deadline: #f0728f;
+
+  --bg: #121419;
+  --surface: #191c23;
+  --surface-2: #20242d;
+  --surface-3: #2a2f3a;
+  --border: #2a2f39;
+  --grid-line: #22262f;
+  --text: #ebe8e3;
+  --muted: #9b968d;
+
+  --shadow-sm: 0 1px 0 rgb(0 0 0 / 30%);
+  --shadow: 0 8px 22px -10px rgb(0 0 0 / 70%);
+  --shadow-lg: 0 22px 44px -18px rgb(0 0 0 / 80%);
+  --shadow-float: 0 28px 70px -20px rgb(0 0 0 / 85%), 0 2px 8px rgb(0 0 0 / 40%);
+  color-scheme: dark;
+}
+
+/* Derived tokens: no need to edit these */
+:root {
+  --brand-soft: color-mix(in srgb, var(--brand) 13%, transparent);
+  --deadline-soft: color-mix(in srgb, var(--deadline) 14%, transparent);
+  --ok-soft: color-mix(in srgb, var(--ok) 15%, transparent);
+  --warn-soft: color-mix(in srgb, var(--warn) 17%, transparent);
+}

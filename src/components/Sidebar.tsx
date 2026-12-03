@@ -1,0 +1,150 @@
+import { useMemo, useState } from 'react';
+import {
+  addDays, formatDayShort, formatMonthYear, formatTime, formatWeekday, relative, relativeDay, sameDay, startOfDay,
+  startOfMonth, startOfWeek,
+} from '../lib/dates';
+import type { CalendarEvent } from '../lib/model';
+import { colorOf } from '../lib/model';
+import { Icon } from './Icon';
+
+interface Props {
+  weekStart: Date;
+  events: CalendarEvent[];
+  now: Date;
+  onPickDay: (d: Date) => void;
+  onOpen: (ev: CalendarEvent) => void;
+}
+
+export function Sidebar({ weekStart, events, now, onPickDay, onOpen }: Props) {
+  const upcoming = useMemo(
+    () =>
+      events
+        .filter((e) => e.kind === 'event' && new Date(e.end) >= now)
+        .sort((a, b) => +new Date(a.start) - +new Date(b.start))
+        .slice(0, 5),
+    [events, now],
+  );
+  const deadlines = useMemo(
+    () =>
+      events
+        .filter((e) => e.kind === 'deadline' && dueAt(e) >= startOfDay(now))
+        .sort((a, b) => +dueAt(a) - +dueAt(b))
+        .slice(0, 6),
+    [events, now],
+  );
+
+  return (
+    <aside className="sidebar">
+      <MiniMonth weekStart={weekStart} events={events} now={now} onPickDay={onPickDay} />
+
+      <section>
+        <div className="side-title">Deadlines</div>
+        <div className="list">
+          {deadlines.length === 0 && <div className="list-empty">No deadlines ahead. Nice.</div>}
+          {deadlines.map((e) => (
+            <button key={e.id} className="list-item" style={{ ['--c' as string]: colorOf(e) }} onClick={() => onOpen(e)}>
+              <span className="bar" />
+              <span>
+                <b>{e.title}</b>
+                <small>{formatDayShort(new Date(e.start))}{e.allDay ? '' : ` · ${formatTime(new Date(e.start))}`}</small>
+              </span>
+              <span className="when-chip">{e.allDay ? relativeDay(new Date(e.start), now) : relative(new Date(e.start), now)}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section>
+        <div className="side-title">Up next</div>
+        <div className="list">
+          {upcoming.length === 0 && <div className="list-empty">Nothing coming up.</div>}
+          {upcoming.map((e) => {
+            const s = new Date(e.start);
+            const live = s <= now && new Date(e.end) > now;
+            return (
+              <button key={e.id} className="list-item" style={{ ['--c' as string]: colorOf(e) }} onClick={() => onOpen(e)}>
+                <span className="bar" />
+                <span>
+                  <b>{e.title}</b>
+                  <small>
+                    {formatDayShort(s)}
+                    {e.allDay ? '' : ` · ${formatTime(s)}`}
+                    {e.location ? ` · ${e.location}` : ''}
+                  </small>
+                </span>
+                <span className="when-chip">{live ? 'now' : relative(s, now)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    </aside>
+  );
+}
+
+/** When a deadline actually runs out: the end of its day if it has no time. */
+const dueAt = (e: CalendarEvent) => (e.allDay ? addDays(startOfDay(new Date(e.start)), 1) : new Date(e.start));
+
+function MiniMonth({ weekStart, events, now, onPickDay }: Omit<Props, 'onOpen'>) {
+  const [month, setMonth] = useState(() => startOfMonth(addDays(weekStart, 3)));
+  const shownWeek = weekStart.getTime();
+
+  // Keep the mini month in step when the week moves into another month.
+  const [lastWeek, setLastWeek] = useState(shownWeek);
+  if (lastWeek !== shownWeek) {
+    setLastWeek(shownWeek);
+    setMonth(startOfMonth(addDays(weekStart, 3)));
+  }
+
+  const gridStart = startOfWeek(month);
+  const cells = Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
+  const colorsByDay = useMemo(() => {
+    const m = new Map<string, string[]>();
+    for (const e of events) {
+      const k = startOfDay(new Date(e.start)).toDateString();
+      const list = m.get(k) ?? [];
+      if (list.length < 3) list.push(colorOf(e));
+      m.set(k, list);
+    }
+    return m;
+  }, [events]);
+
+  return (
+    <div className="mini">
+      <div className="mini-head">
+        <button aria-label="Previous month" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}>
+          <Icon name="prev" />
+        </button>
+        <span>{formatMonthYear(month)}</span>
+        <button aria-label="Next month" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}>
+          <Icon name="next" />
+        </button>
+      </div>
+      <div className="mini-grid">
+        {cells.slice(0, 7).map((d) => (
+          <span key={`h${d.getDay()}`} className="dow">{formatWeekday(d).slice(0, 2)}</span>
+        ))}
+        {cells.map((d) => {
+          const inWeek = d.getTime() >= shownWeek && d.getTime() < addDays(weekStart, 7).getTime();
+          const dots = colorsByDay.get(d.toDateString()) ?? [];
+          return (
+            <button
+              key={d.toISOString()}
+              className={`mini-day ${d.getMonth() !== month.getMonth() ? 'out' : ''} ${inWeek ? 'in-week' : ''} ${sameDay(d, now) ? 'today' : ''}`}
+              onClick={() => onPickDay(d)}
+            >
+              {d.getDate()}
+              {dots.length > 0 && (
+                <span className="dots">
+                  {dots.map((c, i) => (
+                    <i key={i} style={{ ['--c' as string]: c }} />
+                  ))}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
