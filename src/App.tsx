@@ -5,21 +5,46 @@ import type { QuickAddProps } from './components/QuickAdd';
 import { Icon } from './components/Icon';
 import { Sidebar } from './components/Sidebar';
 import { WeekView } from './components/WeekView';
-import { addDays, formatMonthYear, isoWeek, startOfWeek } from './lib/dates';
+import { addDays, formatMonthYear, isoWeek, startOfDay } from './lib/dates';
 import { openTextFile, saveTextFile } from './lib/files';
 import { fromIcs, toIcs } from './lib/ics';
 import type { CalendarEvent } from './lib/model';
 import { isTauri, QUICK_ADD_KEYS } from './lib/platform';
 import { onEventsChanged, store } from './lib/store';
+import { startGoogleSync } from './lib/google';
 import { loadSubscriptions, SYNC_EVERY_MS, syncAll } from './lib/subscriptions';
 import { applyTheme, initialTheme } from './lib/theme';
 import type { Theme } from './lib/theme';
+import { initialView, PHONE, saveView, useMedia, VIEW_DAYS, VIEW_LABEL, visibleDays } from './lib/view';
+import type { ViewMode } from './lib/view';
 
 type ModalState = Pick<QuickAddProps, 'initialText' | 'slot' | 'existing'> & { key: number };
 
 export function CalendarApp() {
   const [events, setEvents] = useState<CalendarEvent[]>([]);
-  const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()));
+  // The day the view is built around: the week containing it, or it and the next days.
+  const [anchor, setAnchor] = useState(() => startOfDay(new Date()));
+  const [chosenView, setView] = useState<ViewMode>(initialView);
+  // A phone has no room for seven columns (and no Week button): a week chosen on a wider screen shows 3 days.
+  const phone = useMedia(PHONE);
+  const view: ViewMode = phone && chosenView === 'week' ? '3day' : chosenView;
+  const days = visibleDays(anchor, view);
+  const step = VIEW_DAYS[view];
+  const [slide, setSlide] = useState<'next' | 'prev' | null>(null);
+  const go = (dir: 1 | -1) => {
+    setSlide(dir > 0 ? 'next' : 'prev');
+    setAnchor((a) => addDays(a, dir * step));
+  };
+  const goToday = () => {
+    setSlide(null);
+    setAnchor(startOfDay(new Date()));
+  };
+  const pickView = (m: ViewMode) => {
+    setView(m);
+    saveView(m);
+  };
+  const narrow = useMedia('(max-width: 900px)');
+  const [drawer, setDrawer] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [modal, setModal] = useState<ModalState | null>(null);
   const [freshId, setFreshId] = useState<string | null>(null);
@@ -27,7 +52,7 @@ export function CalendarApp() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [calendarsOpen, setCalendarsOpen] = useState(false);
-  const busy = !!modal || calendarsOpen; // a dialog is open: shortcuts and paste belong to it
+  const busy = !!modal || calendarsOpen || drawer; // a dialog is open: shortcuts and paste belong to it
 
   // Subscribed calendars (Google, Outlook): refresh on start and every 15 minutes, quietly.
   useEffect(() => {
@@ -36,6 +61,17 @@ export function CalendarApp() {
     run();
     const t = setInterval(run, SYNC_EVERY_MS);
     return () => clearInterval(t);
+  }, []);
+
+  // Google Calendar (two-way): on start, every five minutes and right after changes. A failure is
+  // shown once, not every five minutes; the Calendars dialog keeps the details.
+  useEffect(() => {
+    let lastShown = '';
+    return startGoogleSync((message) => {
+      if (message === lastShown) return;
+      lastShown = message;
+      setToast(`Google sync: ${message}`);
+    });
   }, []);
 
   const load = useCallback(async () => setEvents(await store.all()), []);
@@ -59,7 +95,8 @@ export function CalendarApp() {
 
   const showSaved = useCallback((ev: { id: string; start: string }) => {
     setFreshId(ev.id);
-    setWeekStart(startOfWeek(new Date(ev.start)));
+    setSlide(null);
+    setAnchor(startOfDay(new Date(ev.start)));
     setTimeout(() => setFreshId((id) => (id === ev.id ? null : id)), 1500);
   }, []);
 
@@ -75,7 +112,7 @@ export function CalendarApp() {
 
   const open = (m: Omit<ModalState, 'key'>) => setModal({ ...m, key: Date.now() });
 
-  // Keyboard: Ctrl/Cmd+E or N opens the card (in the app Ctrl+E is caught system-wide by the tray process),
+  // Keyboard: Ctrl/Cmd+E, / or N opens the card (in the app Ctrl+E is caught system-wide by the tray process),
   // T jumps to today, arrows move between weeks.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -87,16 +124,44 @@ export function CalendarApp() {
         return;
       }
       if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === 'n') {
+      if (e.key === 'n' || e.key === '/') {
         e.preventDefault();
         open({});
-      } else if (e.key === 't') setWeekStart(startOfWeek(new Date()));
-      else if (e.key === 'ArrowLeft') setWeekStart((w) => addDays(w, -7));
-      else if (e.key === 'ArrowRight') setWeekStart((w) => addDays(w, 7));
+      } else if (e.key === 't') goToday();
+      else if (e.key === 'ArrowLeft') go(-1);
+      else if (e.key === 'ArrowRight') go(1);
+      else if (e.key === 'd') pickView('day');
+      else if (e.key === 'w') pickView('week');
+      else if (e.key === '3') pickView('3day');
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [busy]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, step]);
+
+  useEffect(() => {
+    if (!drawer) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setDrawer(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawer]);
+  // The drawer only exists on narrow screens; widening the window closes it.
+  if (drawer && !narrow) setDrawer(false);
+
+  // Android: text chosen with "SMAC" in another app's selection menu (or shared to SMAC) opens the card.
+  // MainActivity.kt keeps the text and exposes it as window.SmacAndroid.takeShared().
+  useEffect(() => {
+    const bridge = (window as unknown as { SmacAndroid?: { takeShared(): string | null } }).SmacAndroid;
+    if (!bridge) return;
+    const take = () => {
+      const text = bridge.takeShared();
+      if (text?.trim()) open({ initialText: text });
+    };
+    take();
+    window.addEventListener('smac:shared', take);
+    return () => window.removeEventListener('smac:shared', take);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Pasting anywhere in the calendar opens the card with the pasted text.
   useEffect(() => {
@@ -156,6 +221,9 @@ export function CalendarApp() {
     <div className="app">
       <div className="cursor-glow" ref={glow} aria-hidden="true" />
       <header className="topbar">
+        <button className="icon-btn drawer-btn" aria-label="Month, deadlines and up next" onClick={() => setDrawer(true)}>
+          <Icon name="menu" />
+        </button>
         <div className="brand">
           <span className="brand-mark">
             <Icon name="cal" />
@@ -168,25 +236,33 @@ export function CalendarApp() {
         </div>
 
         <div className="nav">
-          <button className="icon-btn" aria-label="Previous week" onClick={() => setWeekStart((w) => addDays(w, -7))}>
+          <button className="icon-btn" aria-label={`Previous ${view === 'week' ? 'week' : 'days'}`} onClick={() => go(-1)}>
             <Icon name="prev" />
           </button>
-          <button className="btn btn-sm" onClick={() => setWeekStart(startOfWeek(new Date()))}>
+          <button className="btn btn-sm" onClick={goToday}>
             Today
           </button>
-          <button className="icon-btn" aria-label="Next week" onClick={() => setWeekStart((w) => addDays(w, 7))}>
+          <button className="icon-btn" aria-label={`Next ${view === 'week' ? 'week' : 'days'}`} onClick={() => go(1)}>
             <Icon name="next" />
           </button>
         </div>
         <h1 className="period">
-          {formatMonthYear(addDays(weekStart, 3))}
-          <span className="muted">Week {isoWeek(weekStart)}</span>
+          {formatMonthYear(days[Math.floor(days.length / 2)])}
+          <span className="muted">Week {isoWeek(days[0])}</span>
         </h1>
+        <div className="seg views" role="radiogroup" aria-label="Days shown">
+          {(Object.keys(VIEW_LABEL) as ViewMode[]).map((m) => (
+            <button key={m} type="button" className={view === m ? 'on' : ''} aria-pressed={view === m} onClick={() => pickView(m)}>
+              {VIEW_LABEL[m]}
+            </button>
+          ))}
+        </div>
 
         <button className="capture-bar" onClick={() => open({})}>
           <Icon name="spark" />
           <span>Type, paste or select anything with a date…</span>
           <span className="keys">
+            <kbd title="Press / anywhere in SMAC">/</kbd>
             <kbd>{QUICK_ADD_KEYS[0]}</kbd>
             <kbd>{QUICK_ADD_KEYS[1]}</kbd>
           </span>
@@ -225,22 +301,43 @@ export function CalendarApp() {
       </header>
 
       <div className="layout">
+        {narrow && drawer && <div className="drawer-backdrop" onClick={() => setDrawer(false)} />}
         <Sidebar
-          weekStart={weekStart}
+          className={narrow ? `drawer ${drawer ? 'open' : ''}` : ''}
+          days={days}
           events={events}
           now={now}
-          onPickDay={(d) => setWeekStart(startOfWeek(d))}
-          onOpen={(ev) => open({ existing: ev })}
+          onPickDay={(d) => {
+            setSlide(null);
+            setAnchor(startOfDay(d));
+            setDrawer(false);
+          }}
+          onOpen={(ev) => {
+            setDrawer(false);
+            open({ existing: ev });
+          }}
         />
         <WeekView
-          weekStart={weekStart}
+          days={days}
           events={events}
           now={now}
           freshId={freshId}
+          slide={slide}
           onOpen={(ev) => open({ existing: ev })}
           onSlot={(slot) => open({ slot })}
+          onSwipe={go}
+          onPickDay={(d) => {
+            setSlide(d > anchor ? 'next' : 'prev');
+            setAnchor(startOfDay(d));
+          }}
         />
       </div>
+
+      {narrow && !modal && (
+        <button className="fab" aria-label="New event" onClick={() => open({})}>
+          <Icon name="plus" />
+        </button>
+      )}
 
       {modal && (
         <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setModal(null)}>

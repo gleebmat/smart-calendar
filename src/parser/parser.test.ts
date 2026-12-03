@@ -274,3 +274,52 @@ describe('parseWhen (editing the When field)', () => {
     expect(at(w.start)).toBe('2026-12-04 09:00');
   });
 });
+
+describe('spoken times, parts of the day and word orders', () => {
+  it('reads clock words', () => {
+    expectEvent('team meeting tomorrow at half past 3', { title: 'Team meeting', start: '2026-12-04 15:30', end: '2026-12-04 16:30' });
+    expectEvent('Gym tomorrow at quarter to 7', { title: 'Gym', start: '2026-12-04 18:45' });
+    expectEvent('Meeting at a quarter past ten tomorrow', { title: 'Meeting', start: '2026-12-04 10:15' });
+    expectEvent('Teambesprechung morgen um halb drei', { title: 'Teambesprechung', start: '2026-12-04 14:30' });
+    expectEvent('Teambesprechung morgen um viertel nach 3', { title: 'Teambesprechung', start: '2026-12-04 15:15' });
+    expectEvent('Teambesprechung morgen um viertel vor 4', { title: 'Teambesprechung', start: '2026-12-04 15:45' });
+    expectEvent('team meeting tomorrow 15h', { title: 'Team meeting', start: '2026-12-04 15:00' });
+    expectEvent('Kaffee um 3 mit Anna', { title: 'Kaffee mit Anna', start: '2026-12-04 15:00' });
+    expectEvent('Um 3 am Freitag Arzttermin', { title: 'Arzttermin', start: '2026-12-04 15:00' });
+  });
+
+  it('turns a part of the day into a typical time, marked as a guess', () => {
+    const e = expectEvent('call Max tomorrow morning', { title: 'Call Max', start: '2026-12-04 09:00' });
+    expect(e.confidence.when).toBe('low');
+    expectEvent('dinner tonight', { title: 'Dinner', start: '2026-12-03 19:00' });
+    expectEvent('Fitness morgen Abend', { title: 'Fitness', start: '2026-12-04 19:00' });
+    expectEvent('Anruf bei Max morgen früh', { title: 'Anruf bei Max', start: '2026-12-04 09:00' });
+    expectEvent('morgen früh 7 Uhr Joggen', { title: 'Joggen', start: '2026-12-04 07:00' });
+  });
+
+  it('handles dates written in more ways', () => {
+    expectEvent('Klausur am Freitag, den 11.12. um 9 Uhr im Hörsaal A1', { title: 'Klausur', start: '2026-12-11 09:00', location: 'Hörsaal A1' });
+    expectEvent('Konferenz 12.-14.12.', { title: 'Konferenz', start: '2026-12-12 00:00', end: '2026-12-14 00:00', allDay: true });
+    expectEvent('Wandern nächstes Wochenende', { title: 'Wandern', start: '2026-12-12 00:00', allDay: true });
+    expectEvent('Sauna am Wochenende', { title: 'Sauna', start: '2026-12-05 00:00', allDay: true });
+    expectEvent('Dinner 24.12 18:00', { title: 'Dinner', start: '2026-12-24 18:00' });
+    expectEvent('Treffen am Donnerstag nächster Woche um 10', { title: 'Treffen', start: '2026-12-10 10:00' });
+    expectEvent('Lerngruppe um halb drei nächste Woche Montag', { title: 'Lerngruppe', start: '2026-12-07 14:30' });
+    expectEvent('party saturday 8pm till late', { title: 'Party', start: '2026-12-05 20:00' });
+    expectEvent('Party am Samstag ab 20 Uhr bis open end', { title: 'Party', start: '2026-12-05 20:00' });
+  });
+
+  it('keeps title words that look like time zones', () => {
+    expectEvent('At 15:00 on Friday Vet appointment for Luna', { title: 'Vet appointment for Luna', start: '2026-12-04 15:00' });
+  });
+
+  it('finds the title wherever the place and time are', () => {
+    expectEvent('At Cafe Luna tomorrow 3pm: coffee with Sarah', { title: 'Coffee with Sarah', start: '2026-12-04 15:00', location: 'Cafe Luna' });
+    expectEvent('Tomorrow coffee with Sarah at 3pm at Cafe Luna', { title: 'Coffee with Sarah', start: '2026-12-04 15:00', location: 'Cafe Luna' });
+    expectEvent('Location: Cafe Luna, Monday 3pm, coffee with Sarah', { title: 'Coffee with Sarah', start: '2026-12-07 15:00', location: 'Cafe Luna' });
+    expectEvent('Ort: Café Central, Montag 15 Uhr, Kaffee mit Jonas', { title: 'Kaffee mit Jonas', start: '2026-12-07 15:00', location: 'Café Central' });
+    expectEvent('tomorrow at Starbucks with Anna at 4', { title: 'Meeting with Anna', start: '2026-12-04 16:00', location: 'Starbucks' });
+    expectEvent('Interview at Siemens in Munich on Dec 8 at 2:30pm', { title: 'Interview', start: '2026-12-08 14:30', location: 'Siemens, Munich' });
+    expectEvent('Deadline: Friday 12:00', { title: 'Deadline', start: '2026-12-04 12:00', kind: 'deadline' });
+  });
+});

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import {
-  addDays, addMinutes, DAY_MS, formatTime, formatWeekday, formatWhen, minutesOfDay, sameDay, startOfDay,
+  addDays, addMinutes, DAY_MS, formatTime, formatWeekday, formatWhen, minutesOfDay, sameDay, startOfDay, startOfWeek,
 } from '../lib/dates';
 import type { CalendarEvent } from '../lib/model';
 import { colorOf } from '../lib/model';
@@ -10,10 +10,17 @@ import { sourceLabel } from '../lib/subscriptions';
 import { Icon } from './Icon';
 
 interface Props {
-  weekStart: Date;
+  /** The days to show: one, three or seven. */
+  days: Date[];
   events: CalendarEvent[];
   now: Date;
   freshId: string | null;
+  /** Which way the last move went, for the slide-in. */
+  slide: 'next' | 'prev' | null;
+  /** A sideways swipe with a finger: 1 = forward, -1 = back. */
+  onSwipe: (dir: 1 | -1) => void;
+  /** A day picked in the week strip (shown when fewer than seven days are on screen). */
+  onPickDay: (d: Date) => void;
   /** Double click, or the Edit button of an opened card. */
   onOpen: (ev: CalendarEvent) => void;
   onSlot: (slot: { start: Date; end: Date; allDay: boolean }) => void;
@@ -29,24 +36,25 @@ interface Placed {
 
 const MIN_MINUTES = 26; // the shortest card still shows one line
 
-export function WeekView({ weekStart, events, now, freshId, onOpen, onSlot }: Props) {
-  const days = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
+export function WeekView({ days, events, now, freshId, slide, onSwipe, onPickDay, onOpen, onSlot }: Props) {
+  const first = days[0];
   const scroller = useRef<HTMLDivElement>(null);
+  const swipe = useRef<{ x: number; y: number; t: number } | null>(null);
 
-  // Start the day at 07:30, or earlier if something happens before that this week.
+  // Start the day at 07:30, or earlier if something happens before that in the days shown.
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const weekEnd = addDays(weekStart, 7);
-    const timed = events.filter((e) => !e.allDay && new Date(e.start) >= weekStart && new Date(e.start) < weekEnd);
+    const until = addDays(first, days.length);
+    const timed = events.filter((e) => !e.allDay && new Date(e.start) >= first && new Date(e.start) < until);
     const earliest = Math.min(7.5 * 60, ...timed.map((e) => minutesOfDay(new Date(e.start)) - 30));
     const hour = parseFloat(getComputedStyle(el).getPropertyValue('--hour')) || 52;
     el.style.scrollBehavior = 'auto';
     el.scrollTop = (Math.max(0, earliest) / 60) * hour;
     el.style.scrollBehavior = '';
-    // only when the week changes
+    // only when the days change
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [weekStart]);
+  }, [first.getTime(), days.length]);
 
   // One click opens a card in place (read only), another click or Esc closes it, a double click edits.
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -75,7 +83,12 @@ export function WeekView({ weekStart, events, now, freshId, onOpen, onSlot }: Pr
   const weekHasEvents = perDay.some((d) => d.length) || allDay.some((d) => d.length);
 
   return (
-    <main className="week">
+    <main
+      className={`week days-${days.length} ${slide ? `slide-${slide}` : ''}`}
+      key={`${first.toDateString()}-${days.length}`}
+      style={{ ['--days' as string]: days.length }}
+    >
+      {days.length < 7 && <DayStrip days={days} events={events} now={now} onPick={onPickDay} />}
       <div className="week-head">
         <div />
         {days.map((d) => (
@@ -122,7 +135,23 @@ export function WeekView({ weekStart, events, now, freshId, onOpen, onSlot }: Pr
         ))}
       </div>
 
-      <div className="week-scroll" ref={scroller}>
+      <div
+        className="week-scroll"
+        ref={scroller}
+        // A sideways swipe with a finger moves to the next or previous days; up and down scrolls as usual.
+        onPointerDown={(e) => {
+          if (e.pointerType !== 'mouse') swipe.current = { x: e.clientX, y: e.clientY, t: e.timeStamp };
+        }}
+        onPointerUp={(e) => {
+          const s = swipe.current;
+          swipe.current = null;
+          if (!s) return;
+          const dx = e.clientX - s.x;
+          const dy = e.clientY - s.y;
+          if (Math.abs(dx) > 60 && Math.abs(dx) > 1.6 * Math.abs(dy) && e.timeStamp - s.t < 800) onSwipe(dx < 0 ? 1 : -1);
+        }}
+        onPointerCancel={() => (swipe.current = null)}
+      >
         <div className="week-grid">
           <div className="hours">
             {Array.from({ length: 23 }, (_, h) => (
@@ -135,7 +164,7 @@ export function WeekView({ weekStart, events, now, freshId, onOpen, onSlot }: Pr
             <DayColumn
               key={d.toISOString()}
               day={d}
-              index={i}
+              alignRight={days.length === 7 ? i >= 5 : i >= days.length / 2}
               placed={perDay[i]}
               now={now}
               freshId={freshId}
@@ -148,7 +177,7 @@ export function WeekView({ weekStart, events, now, freshId, onOpen, onSlot }: Pr
         </div>
         {!weekHasEvents && (
           <div className="week-empty">
-            <h3>Nothing planned this week</h3>
+            <h3>Nothing planned {days.length === 7 ? 'this week' : days.length === 1 ? 'this day' : 'these days'}</h3>
             <div className="keys">
               <kbd>{QUICK_ADD_KEYS[0]}</kbd>+<kbd>{QUICK_ADD_KEYS[1]}</kbd>
             </div>
@@ -161,10 +190,10 @@ export function WeekView({ weekStart, events, now, freshId, onOpen, onSlot }: Pr
 }
 
 function DayColumn({
-  day, index, placed, now, freshId, expanded, onToggle, onEdit, onSlot,
+  day, alignRight, placed, now, freshId, expanded, onToggle, onEdit, onSlot,
 }: {
   day: Date;
-  index: number;
+  alignRight: boolean;
   placed: Placed[];
   now: Date;
   freshId: string | null;
@@ -176,6 +205,8 @@ function DayColumn({
   const [ghost, setGhost] = useState<number | null>(null); // minutes, while hovering a free spot
   // While dragging: the minute the drag started at and where the pointer is now.
   const [drag, setDrag] = useState<{ from: number; to: number; moved: boolean; y: number } | null>(null);
+  // A finger scrolls the calendar, so on touch screens a tap (not a drag) makes the slot.
+  const tap = useRef<{ x: number; y: number } | null>(null);
 
   const minutesAt = (clientY: number, el: HTMLElement, step: number) => {
     const rect = el.getBoundingClientRect();
@@ -191,6 +222,10 @@ function DayColumn({
       className={`day-col ${isToday ? 'today' : ''} ${isWeekend(day) ? 'weekend' : ''} ${drag?.moved ? 'dragging' : ''}`}
       onPointerDown={(e) => {
         if (e.target !== e.currentTarget || e.button !== 0) return;
+        if (e.pointerType !== 'mouse') {
+          tap.current = { x: e.clientX, y: e.clientY };
+          return;
+        }
         e.currentTarget.setPointerCapture(e.pointerId);
         const m = minutesAt(e.clientY, e.currentTarget, DRAG_STEP);
         setDrag({ from: m, to: m, moved: false, y: e.clientY });
@@ -202,9 +237,16 @@ function DayColumn({
           if (to !== drag.to || moved !== drag.moved) setDrag({ ...drag, to, moved });
           return;
         }
-        setGhost(e.target === e.currentTarget ? minutesAt(e.clientY, e.currentTarget, 30) : null);
+        if (e.pointerType === 'mouse') setGhost(e.target === e.currentTarget ? minutesAt(e.clientY, e.currentTarget, 30) : null);
       }}
       onPointerUp={(e) => {
+        const t = tap.current;
+        tap.current = null;
+        if (t && e.target === e.currentTarget && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 10) {
+          const start = addMinutes(day, minutesAt(e.clientY, e.currentTarget, 30));
+          onSlot({ start, end: addMinutes(start, 60), allDay: false });
+          return;
+        }
         if (!drag) return;
         if (drag.moved) {
           const [a, b] = range(drag);
@@ -217,7 +259,10 @@ function DayColumn({
         setDrag(null);
         setGhost(null);
       }}
-      onPointerCancel={() => setDrag(null)}
+      onPointerCancel={() => {
+        setDrag(null);
+        tap.current = null;
+      }}
       onPointerLeave={() => !drag && setGhost(null)}
     >
       {shown && (
@@ -233,7 +278,7 @@ function DayColumn({
           now={now}
           fresh={p.ev.id === freshId}
           open={expanded === p.ev.id}
-          alignRight={index >= 5}
+          alignRight={alignRight}
           onToggle={() => onToggle(p.ev.id)}
           onEdit={() => onEdit(p.ev)}
         />
@@ -368,6 +413,35 @@ function EventDetails({ ev, onEdit }: { ev: CalendarEvent; onEdit: () => void })
           <Icon name="edit" /> Edit
         </button>
       </div>
+    </div>
+  );
+}
+
+/** The week around the days shown, as a strip of chips: tap one to go there. Dots mark busy days. */
+function DayStrip({ days, events, now, onPick }: { days: Date[]; events: CalendarEvent[]; now: Date; onPick: (d: Date) => void }) {
+  const week = Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(days[0]), i));
+  const shown = (d: Date) => days.some((x) => sameDay(x, d));
+  const busy = useMemo(() => {
+    const set = new Set<string>();
+    for (const e of events) set.add(startOfDay(new Date(e.start)).toDateString());
+    return set;
+  }, [events]);
+  return (
+    <div className="day-strip" role="tablist" aria-label="Days of this week">
+      {week.map((d) => (
+        <button
+          key={d.toISOString()}
+          type="button"
+          role="tab"
+          aria-selected={shown(d)}
+          className={`${shown(d) ? 'on' : ''} ${sameDay(d, now) ? 'today' : ''}`}
+          onClick={() => onPick(d)}
+        >
+          <small>{formatWeekday(d).slice(0, 2)}</small>
+          <b>{d.getDate()}</b>
+          <i className={busy.has(d.toDateString()) ? 'dot' : ''} />
+        </button>
+      ))}
     </div>
   );
 }

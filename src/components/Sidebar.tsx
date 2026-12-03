@@ -8,14 +8,16 @@ import { colorOf } from '../lib/model';
 import { Icon } from './Icon';
 
 interface Props {
-  weekStart: Date;
+  /** The days the calendar shows right now; they are marked in the mini month. */
+  days: Date[];
+  className?: string;
   events: CalendarEvent[];
   now: Date;
   onPickDay: (d: Date) => void;
   onOpen: (ev: CalendarEvent) => void;
 }
 
-export function Sidebar({ weekStart, events, now, onPickDay, onOpen }: Props) {
+export function Sidebar({ days, className = '', events, now, onPickDay, onOpen }: Props) {
   const upcoming = useMemo(
     () =>
       events
@@ -36,8 +38,8 @@ export function Sidebar({ weekStart, events, now, onPickDay, onOpen }: Props) {
   );
 
   return (
-    <aside className="sidebar">
-      <MiniMonth weekStart={weekStart} events={events} now={now} onPickDay={onPickDay} />
+    <aside className={`sidebar ${className}`}>
+      <MiniMonth days={days} events={events} now={now} onPickDay={onPickDay} />
 
       <section>
         <div className="side-title">
@@ -101,15 +103,17 @@ const firstOfSeries = () => {
 /** When a deadline actually runs out: the end of its day if it has no time. */
 const dueAt = (e: CalendarEvent) => (e.allDay ? addDays(startOfDay(new Date(e.start)), 1) : new Date(e.start));
 
-function MiniMonth({ weekStart, events, now, onPickDay }: Omit<Props, 'onOpen'>) {
-  const [month, setMonth] = useState(() => startOfMonth(addDays(weekStart, 3)));
-  const shownWeek = weekStart.getTime();
+function MiniMonth({ days, events, now, onPickDay }: Omit<Props, 'onOpen' | 'className'>) {
+  const middle = days[Math.floor(days.length / 2)];
+  const [month, setMonth] = useState(() => startOfMonth(middle));
+  const shownFrom = days[0].getTime();
+  const shownTo = addDays(days[days.length - 1], 1).getTime();
 
-  // Keep the mini month in step when the week moves into another month.
-  const [lastWeek, setLastWeek] = useState(shownWeek);
-  if (lastWeek !== shownWeek) {
-    setLastWeek(shownWeek);
-    setMonth(startOfMonth(addDays(weekStart, 3)));
+  // Keep the mini month in step when the calendar moves into another month.
+  const [lastShown, setLastShown] = useState(shownFrom);
+  if (lastShown !== shownFrom) {
+    setLastShown(shownFrom);
+    setMonth(startOfMonth(middle));
   }
 
   const gridStart = startOfWeek(month);
@@ -141,7 +145,7 @@ function MiniMonth({ weekStart, events, now, onPickDay }: Omit<Props, 'onOpen'>)
           <span key={`h${d.getDay()}`} className="dow">{formatWeekday(d).slice(0, 2)}</span>
         ))}
         {cells.map((d) => {
-          const inWeek = d.getTime() >= shownWeek && d.getTime() < addDays(weekStart, 7).getTime();
+          const inWeek = d.getTime() >= shownFrom && d.getTime() < shownTo;
           const dots = colorsByDay.get(d.toDateString()) ?? [];
           return (
             <button

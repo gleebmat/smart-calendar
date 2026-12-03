@@ -7,13 +7,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { normalize, occurrences, parseEvent, parseWhen } from '../parser';
 import type { EventKind, Repeat, Span, SpanRole } from '../parser';
-import { addMinutes, formatWhen, startOfDay } from '../lib/dates';
+import { addMinutes, formatWhen, nudgeWhen, startOfDay } from '../lib/dates';
 import type { CalendarEvent, ColorKey, EventDraft } from '../lib/model';
 import { COLOR_KEYS, COLORS, autoColor, newId } from '../lib/model';
 import { describeRepeat } from '../lib/repeatText';
 import { store } from '../lib/store';
 import { buildSuggestions } from '../lib/suggest';
-import { sourceLabel } from '../lib/subscriptions';
+import { isReadOnlySource, sourceLabel } from '../lib/subscriptions';
 import { Icon } from './Icon';
 import { RepeatField } from './RepeatField';
 import { SuggestInput } from './SuggestInput';
@@ -32,13 +32,15 @@ export interface QuickAddProps {
 
 type Field = 'title' | 'when' | 'location' | 'description' | 'kind' | 'color' | 'repeat';
 
+const TOUCH = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
+
 export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }: QuickAddProps) {
   const [source, setSource] = useState(() => (existing ? existing.source : normalize(initialText)));
   const parsed = useMemo(() => parseEvent(source), [source]);
 
-  const [touched, setTouched] = useState<Set<Field>>(
-    () => new Set<Field>(existing ? ['title', 'when', 'location', 'description', 'kind', 'color', 'repeat'] : []),
-  );
+  // Fields edited by hand in this card; the text on top never overwrites them. An existing event starts
+  // with none, so retyping its text ("Gym fri 18:00") changes title, date and time in one go.
+  const [touched, setTouched] = useState<Set<Field>>(() => new Set<Field>());
   const touch = (f: Field) => setTouched((t) => (t.has(f) ? t : new Set(t).add(f)));
 
   const initial = existing ? fromExisting(existing) : fromParsed(parsed, slot);
@@ -75,13 +77,20 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
       return;
     }
     const next = fromParsed(parsed, slot);
-    if (!touched.has('title')) setTitle(next.title);
-    if (!touched.has('location')) setLocation(next.location);
-    if (!touched.has('description')) setDescription(next.description);
-    if (!touched.has('kind')) setKind(next.kind);
-    if (!touched.has('color') && !touched.has('kind')) setColor(next.color);
-    if (!touched.has('repeat')) setRepeat(parsed.repeat);
-    if (!touched.has('when')) {
+    // Editing an existing event: take only what the new text actually says and keep the rest, so
+    // typing just "fri 18:00" moves the event without wiping its title or place.
+    const keep = !!existing;
+    const may = (f: Field, found: unknown) => !touched.has(f) && (!keep || !!found);
+    if (may('title', next.title)) setTitle(next.title);
+    if (may('location', next.location)) setLocation(next.location);
+    if (may('description', next.description)) setDescription(next.description);
+    if (may('kind', parsed.start)) setKind(next.kind);
+    const autoColored = !existing || existing.color === autoColor(existing.title, existing.kind);
+    if (!touched.has('color') && !touched.has('kind') && autoColored && (!keep || next.title || parsed.start)) {
+      setColor(keep ? autoColor(next.title || title, parsed.start ? next.kind : kind) : next.color);
+    }
+    if (may('repeat', parsed.repeat) && !series) setRepeat(parsed.repeat);
+    if (may('when', next.start)) {
       setStart(next.start);
       setEnd(next.end);
       setAllDay(next.allDay);
@@ -96,6 +105,8 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
   const titleRef = useRef<HTMLInputElement>(null);
   const whenRef = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
+    // On a touch screen, opening an event to look at it must not pop up the keyboard.
+    if (TOUCH && (existing || source.trim())) return;
     const focus = () => {
       if (!existing && !source.trim()) sourceRef.current?.focus();
       else if (!start) whenRef.current?.focus();
@@ -252,8 +263,6 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
     }
   }
 
-  const showSource = !existing || !!existing.source;
-
   return (
     <div className="qa" role="dialog" aria-label={existing ? 'Edit event' : 'New event'} onKeyDown={onKey}>
       <div className="qa-head">
@@ -269,17 +278,25 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
         </button>
       </div>
 
-      {showSource && (
-        <>
-          <SourceInput ref={sourceRef} value={source} spans={parsed.spans} onChange={setSource} />
+      <>
+          <SourceInput
+            ref={sourceRef}
+            value={source}
+            spans={parsed.spans}
+            onChange={setSource}
+            placeholder={
+              existing
+                ? 'Retype to change it all at once: “Gym fri 18:00 at FitX”'
+                : 'Type or paste anything: “Dentist Tue 14:00”, “Abgabe bis 15.12.”'
+            }
+          />
           <div className="qa-legend" aria-hidden="true">
             <span className="title"><i />title</span>
             <span className="when"><i />when</span>
             <span className="location"><i />where</span>
             {kind === 'deadline' && <span className="deadline"><i />deadline cue</span>}
           </div>
-        </>
-      )}
+      </>
 
       <div className="qa-fields">
         <div className={`field title ${lowFields.has('title') ? 'low' : ''}`}>
@@ -299,16 +316,26 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
           {lowFields.has('title') && <span className="check">check</span>}
         </div>
 
-        <div className={`field with-hint when-field ${lowFields.has('when') || missingWhen ? 'low' : ''}`}>
+        <div className={`field when-field ${whenText !== null || missingWhen ? 'with-hint' : lowFields.has('when') ? 'with-check' : ''} ${lowFields.has('when') || missingWhen ? 'low' : ''}`}>
           <span className="field-label">When</span>
           <input
             ref={whenRef}
             value={whenDisplay}
+            // Touch screens: the picker below is the way in, so no keyboard covering it.
+            inputMode={TOUCH ? 'none' : undefined}
             placeholder="Pick below, or type: fri 14:00, morgen 9 Uhr"
             spellCheck={false}
             onChange={(e) => onWhenInput(e.target.value)}
             onFocus={(e) => {
-              e.target.select();
+              if (!TOUCH) e.target.select();
+              setPickerOpen(true);
+            }}
+            onKeyDown={(e) => {
+              if (!start || e.altKey || e.ctrlKey || e.metaKey) return;
+              const n = nudgeWhen(e.key, e.shiftKey, start, end ?? start, allDay, kind === 'deadline');
+              if (!n) return;
+              e.preventDefault();
+              onPick(n.start, n.end, allDay);
               setPickerOpen(true);
             }}
             onBlur={() => {
@@ -335,6 +362,7 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             </span>
           )}
           {whenText === null && missingWhen && <span className="check">when is it?</span>}
+          {whenText === null && !missingWhen && lowFields.has('when') && <span className="check">check</span>}
           {pickerOpen && (
             <div className="field-panel">
               <WhenPicker start={start} end={end} allDay={allDay} deadline={kind === 'deadline'} now={new Date()} onChange={onPick} />
@@ -427,8 +455,8 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
 
       <div className="qa-foot">
         <span className="hints">
-          {existing?.externalSource?.startsWith('sub:') ? (
-            <span className="synced-note">Synced from {sourceLabel(existing.externalSource)}: edit it there, changes here are replaced at the next sync.</span>
+          {isReadOnlySource(existing?.externalSource) ? (
+            <span className="synced-note">Synced from {sourceLabel(existing?.externalSource)}: edit it there, changes here are replaced at the next sync.</span>
           ) : (
             <>
               <kbd>↵</kbd> save <kbd>Esc</kbd> close
@@ -509,11 +537,13 @@ function SourceInput({
   value,
   spans,
   onChange,
+  placeholder,
 }: {
   ref: React.Ref<HTMLTextAreaElement>;
   value: string;
   spans: Span[];
   onChange: (v: string) => void;
+  placeholder: string;
 }) {
   const mirror = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLTextAreaElement | null>(null);
@@ -552,7 +582,7 @@ function SourceInput({
         value={value}
         rows={1}
         spellCheck={false}
-        placeholder="Type or paste anything: “Dentist Tue 14:00”, “Abgabe bis 15.12.”"
+        placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
         onScroll={(e) => mirror.current && (mirror.current.scrollTop = e.currentTarget.scrollTop)}
       />

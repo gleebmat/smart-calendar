@@ -105,7 +105,7 @@ const enPlaces: P[] = [
 
 type Order = (t: string, d: string, ti: string, p: string) => string;
 const join = (...parts: string[]) => parts.filter(Boolean).join(' ');
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const cap = (s: string) => (s.startsWith('http') ? s : s.charAt(0).toUpperCase() + s.slice(1));
 
 const enOrders: Order[] = [
   (t, d, ti, p) => join(t, d, ti, p),
@@ -213,6 +213,43 @@ const deadlineDatesDe: D[] = [
   { text: '10.01.2027', date: [2027, 1, 10] },
 ];
 
+// ---------------------------------------------------------------------------------------------- more orders
+
+const enTimesMore: T[] = [
+  { text: 'at half past 3', start: [15, 30], end: [16, 30] },
+  { text: 'at quarter to 4', start: [15, 45], end: [16, 45] },
+  { text: 'at a quarter past 10', start: [10, 15], end: [11, 15] },
+  { text: "at 3 o'clock", start: [15, 0], end: [16, 0] },
+  { text: '15h', start: [15, 0], end: [16, 0] },
+  { text: '3pm-4:30pm', start: [15, 0], end: [16, 30] },
+];
+const deTimesMore: T[] = [
+  { text: 'um halb 3', start: [14, 30], end: [15, 30] },
+  { text: 'um halb drei', start: [14, 30], end: [15, 30] },
+  { text: 'um viertel nach 3', start: [15, 15], end: [16, 15] },
+  { text: 'um viertel vor 4', start: [15, 45], end: [16, 45] },
+  { text: 'um 3', start: [15, 0], end: [16, 0] },
+  { text: 'ab 14 Uhr', start: [14, 0], end: [15, 0] },
+  { text: 'gegen 15 Uhr', start: [15, 0], end: [16, 0] },
+  { text: '15h', start: [15, 0], end: [16, 0] },
+];
+
+const enOrdersMore: Order[] = [
+  (t, d, ti, p) => `${cap(join(p, d, ti))}: ${t}`, // "At Cafe Luna tomorrow at 3pm: Coffee with Sarah"
+  (t, d, ti, p) => cap(join(d, ti, t, p)), // "Tomorrow at 3pm Coffee with Sarah at Cafe Luna"
+  (t, d, ti, p) => cap(join(ti, d, t, p)), // "At 3pm tomorrow Coffee with Sarah"
+  (t, d, ti, p) => join(t, p, ti, d), // "Coffee with Sarah at Cafe Luna at 3pm tomorrow"
+  (t, d, ti, p) => cap(join(d, t, ti, p)), // "Tomorrow Coffee with Sarah at 3pm at Cafe Luna"
+  (t, d, ti, p) => join(t, ti, p, d), // "Coffee with Sarah at 3pm at Cafe Luna tomorrow"
+];
+const deOrdersMore: Order[] = [
+  (t, d, ti, p) => `${cap(join(p, d, ti))}: ${t}`,
+  (t, d, ti, p) => cap(join(d, ti, t, p)),
+  (t, d, ti, p) => cap(join(ti, d, t, p)),
+  (t, d, ti, p) => join(t, p, ti, d),
+  (t, d, ti, p) => cap(join(d, t, ti, p)),
+];
+
 // ---------------------------------------------------------------------------------------------- build
 
 function rng(seed: number) {
@@ -258,6 +295,17 @@ export function generateCorpus(): Case[] {
   }
   for (let i = 0; i < 1100; i++) {
     out.push(make('de', pick(r, deTitles), pick(r, deDates), pick(r, deTimes), pick(r, dePlaces), pick(r, deOrders)));
+  }
+  // Word orders added later: place first, time first, title in the middle. A seed of its own keeps the
+  // cases above unchanged.
+  const r2 = rng(20261204);
+  for (let i = 0; i < 1200; i++) {
+    const order = pick(r2, enOrdersMore);
+    out.push(make('en', pick(r2, enTitles), pick(r2, enDates), pick(r2, [...enTimes, ...enTimesMore]), pick(r2, enPlaces), order));
+  }
+  for (let i = 0; i < 600; i++) {
+    const order = pick(r2, deOrdersMore);
+    out.push(make('de', pick(r2, deTitles), pick(r2, deDates), pick(r2, [...deTimes, ...deTimesMore]), pick(r2, dePlaces), order));
   }
   for (const dl of enDeadlines)
     for (const d of deadlineDatesEn)

@@ -8,6 +8,7 @@ import type { ColorKey } from '../lib/model';
 import { isTauri } from '../lib/platform';
 import type { Subscription } from '../lib/subscriptions';
 import { addSubscription, loadSubscriptions, removeSubscription, syncAll, updateSubscription } from '../lib/subscriptions';
+import { GoogleSection } from './GoogleSection';
 import { Icon } from './Icon';
 
 export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: (s: string) => void }) {
@@ -66,8 +67,11 @@ export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: 
       </div>
 
       <div className="cal-body">
+        <GoogleSection onToast={onToast} />
+
+        <h3 className="cal-sub">Subscribe by link (any calendar, one way)</h3>
         <p className="cal-intro">
-          Paste the <b>secret iCal link</b> of a Google or Outlook calendar. Everything you add there shows up here by
+          Paste the <b>secret iCal link</b> of an Outlook, Google or school calendar. Everything you add there shows up here by
           itself, in its own colour. SMAC checks every 15 minutes; Google and Outlook can take a few hours to update the
           link on their side. Nothing is sent anywhere: SMAC only downloads the calendar.
         </p>

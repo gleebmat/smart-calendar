@@ -20,6 +20,9 @@ interface Props {
 export function SuggestInput({ value, onChange, suggestions, placeholder, unsure, inputRef }: Props) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  // Enter takes a suggestion only after the arrow keys chose it. A list item that merely sits under the
+  // resting mouse pointer is highlighted, but Enter then keeps what was typed and saves the card.
+  const [chosenByKeys, setChosenByKeys] = useState(false);
   const [typed, setTyped] = useState(false); // filter only by what the user typed, not by a prefilled value
 
   const items = useMemo(() => {
@@ -36,17 +39,20 @@ export function SuggestInput({ value, onChange, suggestions, placeholder, unsure
     setOpen(false);
     setTyped(false);
     setActive(-1);
+    setChosenByKeys(false);
   };
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setOpen(true);
+      setChosenByKeys(true);
       setActive((a) => Math.min(items.length - 1, a + 1));
     } else if (e.key === 'ArrowUp' && open) {
       e.preventDefault();
+      setChosenByKeys(true);
       setActive((a) => Math.max(-1, a - 1));
-    } else if (e.key === 'Enter' && open && active >= 0 && items[active]) {
+    } else if (e.key === 'Enter' && open && chosenByKeys && active >= 0 && items[active]) {
       e.preventDefault();
       e.stopPropagation(); // Enter picks here; it does not save the card
       pick(items[active]);
@@ -72,6 +78,7 @@ export function SuggestInput({ value, onChange, suggestions, placeholder, unsure
             setTyped(true);
             setOpen(true);
             setActive(-1);
+            setChosenByKeys(false);
           }}
           onFocus={() => (!value.trim() || unsure) && setOpen(true)}
           onBlur={() => setOpen(false)}
@@ -101,7 +108,10 @@ export function SuggestInput({ value, onChange, suggestions, placeholder, unsure
               key={s}
               className={i === active ? 'active' : ''}
               onMouseDown={(e) => e.preventDefault()}
-              onMouseEnter={() => setActive(i)}
+              onMouseEnter={() => {
+                setActive(i);
+                setChosenByKeys(false);
+              }}
               onClick={() => pick(s)}
             >
               {s}
