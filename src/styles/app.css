@@ -157,10 +157,10 @@ kbd, .kbd {
 .list-empty { color: var(--muted); font-size: 13px; padding: 4px 2px; }
 
 /* ===================== Week view ===================== */
-.week { display: grid; grid-template-rows: auto auto 1fr; min-width: 0; min-height: 0; background: var(--surface); }
+.week { display: grid; grid-template-rows: auto auto auto 1fr; min-width: 0; min-height: 0; background: var(--surface); }
 /* Header rows reserve the same scrollbar gutter as the grid below, so the columns line up. */
 .week-head, .allday-row {
-  display: grid; grid-template-columns: var(--gutter) repeat(7, minmax(0, 1fr)); border-bottom: 1px solid var(--border);
+  display: grid; grid-template-columns: var(--gutter) repeat(var(--days, 7), minmax(0, 1fr)); border-bottom: 1px solid var(--border);
   overflow: hidden; scrollbar-gutter: stable;
 }
 .day-head { padding: 10px 10px 8px; display: flex; align-items: baseline; gap: 8px; border-left: 1px solid var(--grid-line); }
@@ -184,8 +184,8 @@ kbd, .kbd {
 .chip-ev:hover { transform: translateY(-2px) scale(1.03); box-shadow: inset 3px 0 0 var(--c), var(--shadow); }
 .chip-ev .flag { color: var(--c); flex: none; width: 13px; height: 13px; }
 
-.week-scroll { overflow-y: auto; min-height: 0; position: relative; scroll-behavior: smooth; scrollbar-gutter: stable; }
-.week-grid { position: relative; display: grid; grid-template-columns: var(--gutter) repeat(7, minmax(0, 1fr)); height: calc(var(--hour) * 24); }
+.week-scroll { overflow-y: auto; min-height: 0; position: relative; scroll-behavior: smooth; scrollbar-gutter: stable; touch-action: pan-y; overscroll-behavior: contain; }
+.week-grid { position: relative; display: grid; grid-template-columns: var(--gutter) repeat(var(--days, 7), minmax(0, 1fr)); height: calc(var(--hour) * 24); }
 .hours { position: relative; }
 .hour-label { position: absolute; right: 8px; transform: translateY(-50%); font-size: 12.5px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
 .day-col {
@@ -398,6 +398,11 @@ kbd, .kbd {
 .field-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .field.when-field input { padding-right: 44px; }
 .field.with-hint.when-field input { padding-right: 190px; }
+.field.with-check.when-field input { padding-right: 84px; }
+@media (max-width: 640px) {
+  .field.with-hint.when-field input { padding-right: 120px; }
+  .when-preview { max-width: 110px; }
+}
 
 /* ----- Suggestions: an arrow on the right of Title and Where opens a short list in place ----- */
 .suggest { min-width: 0; }
@@ -443,19 +448,37 @@ kbd, .kbd {
 .picker-times { flex: 0 0 auto; display: flex; flex-direction: column; gap: 8px; }
 .picker-cols { display: flex; align-items: stretch; gap: 3px; }
 .picker-dash { align-self: center; color: var(--muted); padding: 14px 2px 0; }
-.tcol { display: flex; flex-direction: column; gap: 3px; width: 40px; }
+.tcol { display: flex; flex-direction: column; gap: 3px; width: 42px; }
 .tcol-label { height: 14px; font-size: 10.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; }
-.tcol-list {
-  position: relative; height: 168px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 2px;
-  border-radius: var(--radius-sm); background: var(--surface); scroll-snap-type: y proximity; scrollbar-width: none;
+/* A wheel: five rows, the middle one is the choice. Scroll, swipe, drag or click. */
+.tcol-wheel { --row: 30px; position: relative; border-radius: var(--radius-sm); background: var(--surface); }
+.tcol-wheel::before {
+  content: ""; position: absolute; left: 2px; right: 2px; top: calc(var(--row) * 2); height: var(--row);
+  border-radius: 6px; background: var(--brand-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 35%, transparent);
+  pointer-events: none;
 }
+.tcol-list {
+  position: relative; height: calc(var(--row) * 5); overflow-y: auto; display: flex; flex-direction: column;
+  padding: calc(var(--row) * 2) 2px; scroll-snap-type: y mandatory; scrollbar-width: none; overscroll-behavior: contain;
+  touch-action: pan-y; cursor: grab;
+  -webkit-mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent);
+  mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent);
+}
+.tcol-list.grabbing { cursor: grabbing; scroll-snap-type: none; }
 .tcol-list::-webkit-scrollbar { display: none; }
 .tcol-list button {
-  flex: none; height: 26px; border: 0; border-radius: 6px; background: none; color: var(--text);
-  font-size: 13.5px; font-variant-numeric: tabular-nums; scroll-snap-align: center; transition: background var(--speed);
+  flex: none; height: var(--row); border: 0; border-radius: 6px; background: none; color: var(--text); cursor: inherit;
+  font-size: 14px; font-variant-numeric: tabular-nums; scroll-snap-align: center; transition: color var(--speed);
 }
-.tcol-list button:hover { background: var(--surface-3); }
-.tcol-list button.on { background: var(--brand); color: var(--brand-ink); font-weight: 700; }
+.tcol-list button:hover { color: var(--brand); }
+.tcol-list button.on { color: var(--brand); font-weight: 800; font-size: 15px; }
+.picker-keys { font-size: 11.5px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+.picker-keys kbd { font-size: 10.5px; padding: 0 4px; }
+@media (pointer: coarse) {
+  .tcol-wheel { --row: 38px; }
+  .tcol { width: 50px; }
+  .picker-keys { display: none; }
+}
 .picker-durations { display: flex; flex-wrap: wrap; gap: 4px; max-width: 190px; }
 .picker-durations button, .chip {
   border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 999px;
@@ -464,7 +487,7 @@ kbd, .kbd {
 .picker-durations button:hover, .chip:hover { border-color: var(--brand); }
 .picker-durations button.on, .chip.on { background: var(--brand-soft); color: var(--brand); border-color: var(--brand); }
 
-.mgrid { min-width: 0; }
+.mgrid { min-width: 0; touch-action: pan-y; }
 .mgrid-head { display: flex; align-items: center; gap: 2px; margin-bottom: 4px; }
 .mgrid-head span { flex: 1; text-align: center; font-weight: 650; font-size: 13.5px; }
 .mgrid-head button {
@@ -556,23 +579,110 @@ body.floating #root { display: block; height: auto; }
 }
 .toast button { border: 0; background: none; color: color-mix(in srgb, var(--bg) 75%, var(--brand)); font-weight: 750; padding: 0 2px; }
 
-/* ===================== Small screens (Android, narrow windows) ===================== */
+/* ===================== Moving between days ===================== */
+.week.slide-next .week-head, .week.slide-next .allday-row, .week.slide-next .week-grid { animation: slide-next .28s var(--ease); }
+.week.slide-prev .week-head, .week.slide-prev .allday-row, .week.slide-prev .week-grid { animation: slide-prev .28s var(--ease); }
+@keyframes slide-next { from { opacity: .3; transform: translateX(28px); } }
+@keyframes slide-prev { from { opacity: .3; transform: translateX(-28px); } }
+@media (prefers-reduced-motion: reduce) { .week .week-head, .week .allday-row, .week .week-grid { animation: none !important; } }
+
+.day-strip {
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; padding: 8px 8px 6px;
+  border-bottom: 1px solid var(--border); background: var(--surface);
+}
+.day-strip button {
+  display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 5px 0 4px; border: 0; border-radius: var(--radius);
+  background: none; color: var(--text); transition: background var(--speed), transform var(--speed) var(--spring);
+}
+.day-strip button small { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.day-strip button b { font-size: 17px; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.day-strip button i { width: 5px; height: 5px; border-radius: 50%; }
+.day-strip button i.dot { background: var(--muted); }
+.day-strip button.today b { color: var(--brand); }
+.day-strip button.on { background: var(--brand); color: var(--brand-ink); }
+.day-strip button.on small, .day-strip button.on b { color: var(--brand-ink); }
+.day-strip button.on i.dot { background: var(--brand-ink); }
+.day-strip button:active { transform: scale(.94); }
+
+.views button { padding: 5px 10px; font-size: 13px; }
+.week.days-1 .week-head { display: none; } /* the strip above already says which day */
+.drawer-btn { display: none; }
+.fab {
+  position: fixed; right: calc(18px + env(safe-area-inset-right)); bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 30;
+  width: 56px; height: 56px; border-radius: 18px; border: 0; display: grid; place-items: center;
+  background: var(--brand); color: var(--brand-ink); box-shadow: 0 12px 28px -10px color-mix(in srgb, var(--brand) 80%, transparent), var(--shadow-lg);
+  transition: transform var(--speed) var(--ease-bounce);
+}
+.fab .icon { width: 26px; height: 26px; stroke-width: 2.4; }
+.fab:active { transform: scale(.92); }
+.drawer-backdrop { position: fixed; inset: 0; z-index: 39; background: color-mix(in srgb, var(--text) 25%, transparent); animation: fade .18s var(--ease); }
+
+/* ===================== Narrow windows, tablets and phones ===================== */
 @media (max-width: 1100px) {
   .brand small, .period .muted { display: none; }
   .topbar { gap: 12px; }
 }
 @media (max-width: 900px) {
-  .layout { grid-template-columns: minmax(0, 1fr); }
-  .sidebar { display: none; }
-  .brand small, .period .muted { display: none; }
+  .layout { grid-template-columns: minmax(0, 1fr); z-index: auto; } /* so the drawer can cover the top bar */
+  .drawer-btn { display: inline-grid; }
+  .brand { display: none; }
   .capture-bar .keys { display: none; }
+  .topbar { flex-wrap: wrap; row-gap: 8px; }
+  .topbar .capture-bar { order: 10; flex-basis: 100%; max-width: none; margin-left: 0; }
+  .topbar .actions { margin-left: auto; }
+  /* The sidebar slides in from the left. */
+  .sidebar.drawer {
+    position: fixed; z-index: 40; top: 0; bottom: 0; left: 0; width: min(330px, 88vw);
+    padding-top: calc(18px + env(safe-area-inset-top)); padding-bottom: calc(18px + env(safe-area-inset-bottom));
+    background: var(--surface); box-shadow: var(--shadow-float);
+    transform: translateX(-105%); visibility: hidden; transition: transform .3s var(--ease), visibility 0s .3s;
+  }
+  .sidebar.drawer.open { transform: none; visibility: visible; transition: transform .3s var(--ease); }
+  .sidebar .list { max-height: none; }
 }
 @media (max-width: 640px) {
-  .topbar { flex-wrap: wrap; gap: 10px; padding: 10px 12px; }
-  .capture-bar { order: 5; flex-basis: 100%; max-width: none; }
-  :root { --gutter: 40px; }
+  :root { --gutter: 44px; --hour: 60px; }
+  .topbar {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 8px 8px; padding: 8px 10px;
+    padding-top: calc(8px + env(safe-area-inset-top));
+  }
+  .topbar .drawer-btn { grid-column: 1; grid-row: 1; }
+  .topbar .period { grid-column: 2; grid-row: 1; font-size: 17px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .topbar .nav { grid-column: 3; grid-row: 1; gap: 4px; }
+  .topbar .actions { grid-column: 4; grid-row: 1; gap: 4px; }
+  .topbar .capture-bar { grid-column: 1 / 4; grid-row: 2; max-width: none; margin: 0; }
+  .topbar .views { grid-column: 4; grid-row: 2; justify-self: end; }
+  .topbar .views button { padding: 5px 7px; font-size: 12px; }
+  .topbar .views button:nth-child(3) { display: none; } /* Week on a phone: there is the strip for that */
+  .icon-btn { width: 34px; height: 34px; }
+  .nav .icon-btn { display: none; } /* swipe instead; Today stays */
   .day-head { flex-direction: column; gap: 2px; padding: 8px 4px; align-items: center; }
-  .ev .ev-meta { display: none; }
+  .week.days-7 .ev .ev-meta { display: none; }
+  .hour-label { font-size: 11.5px; right: 6px; }
+
+  /* The card is a full-screen sheet with its buttons always in reach. */
+  .overlay { padding: 0; place-items: stretch; }
+  .qa, .cal-dialog {
+    width: 100vw; max-height: none; height: 100dvh; border-radius: 0; border: 0;
+    padding-top: env(safe-area-inset-top); animation: sheet-in .3s var(--ease);
+  }
+  .qa-fields { flex: 1; }
+  .qa-foot { position: sticky; bottom: 0; border-radius: 0; padding-bottom: calc(12px + env(safe-area-inset-bottom)); flex-wrap: wrap; }
+  .qa-foot .hints { display: none; }
+  .qa-close kbd { display: none; }
+  .field { grid-template-columns: 62px minmax(0, 1fr); }
+  .picker-body { flex-direction: column; }
+  .picker-days { gap: 3px; }
+  .picker-days button small { font-size: 9.5px; letter-spacing: 0; }
+  .qa-fields input, .qa-fields textarea { font-size: 16px; } /* 16px+ keeps mobile browsers from zooming in */
+  .picker-times { align-items: center; }
+  .picker-durations { max-width: none; justify-content: center; }
+  .cal-add { grid-template-columns: minmax(0, 1fr); }
+  .toasts { bottom: calc(86px + env(safe-area-inset-bottom)); }
+}
+@keyframes sheet-in { from { transform: translateY(24px); opacity: .4; } }
+@media (max-width: 380px) {
+  .capture-bar { gap: 8px; padding-left: 10px; }
 }
 .field > .repeat-summary { padding-top: 11px; }
 
@@ -605,3 +715,41 @@ body.floating #root { display: block; height: auto; }
 .cal-help button:hover, .cal-help button.on { text-decoration: underline; }
 .cal-steps { margin: 0; padding: 10px 14px 10px 32px; border-radius: var(--radius); background: var(--surface-2); font-size: 13px; line-height: 1.6; }
 .synced-note { font-size: 12px; color: var(--muted); }
+
+/* Phones on their side: little height, so the strip is one slim line. */
+@media (max-height: 520px) and (max-width: 1000px) {
+  .day-strip { padding: 4px 8px; }
+  .day-strip button { flex-direction: row; justify-content: center; gap: 5px; padding: 3px 0; }
+  .day-strip button b { font-size: 14px; }
+  .day-strip button i { display: none; }
+  .topbar { padding-block: 6px; }
+  .topbar .capture-bar { order: 0; flex-basis: auto; flex: 1 1 0; }
+  .topbar { flex-wrap: nowrap; }
+  .allday-cell { min-height: 28px; padding: 3px 4px; }
+}
+
+/* ----- Google Calendar ----- */
+.g-section { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface-2); }
+.g-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.g-head > div { display: flex; flex-direction: column; min-width: 0; flex: 1 1 220px; }
+.g-head b { font-size: 14.5px; }
+.g-head small { font-size: 12.5px; color: var(--muted); line-height: 1.4; }
+.g-logo { width: 32px; height: 32px; border-radius: var(--radius); display: grid; place-items: center; background: var(--surface); box-shadow: var(--shadow-sm), 0 0 0 1px var(--border); color: var(--brand); flex: none; }
+.g-logo .icon { width: 18px; height: 18px; stroke-width: 1.6; }
+.g-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.g-row .btn .icon { width: 16px; height: 16px; }
+.g-setup p, .g-note { margin: 0; font-size: 13px; line-height: 1.5; }
+.g-setup { display: flex; flex-direction: column; gap: 10px; }
+.g-setup .cal-steps { background: var(--surface); }
+.g-fields { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: 8px; }
+.g-fields input { padding: 9px 11px; border: 1.5px solid transparent; border-radius: var(--radius-sm); background: var(--surface); font-size: 13.5px; outline: none; min-width: 0; }
+.g-fields input:focus { border-color: var(--brand); box-shadow: 0 0 0 4px var(--brand-soft); }
+.g-cal { grid-template-columns: 4px minmax(0, 1fr) auto; }
+.g-cal.off { opacity: .6; }
+.g-toggle { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; font-weight: 600; }
+.g-toggle .cal-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.g-toggle small { font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0 5px; }
+.cal-sub { margin: 6px 0 0; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.link-btn { border: 0; background: none; padding: 0; color: var(--brand); font-size: 13px; font-weight: 650; }
+.link-btn:hover { text-decoration: underline; }
+@media (max-width: 640px) { .g-fields { grid-template-columns: minmax(0, 1fr); } }

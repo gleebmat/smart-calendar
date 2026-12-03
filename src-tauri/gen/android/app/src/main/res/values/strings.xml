@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">"SMAC"</string>
+    <string name="main_activity_title">"SMAC"</string>
+    <string name="process_text_label">Add to SMAC</string>
+</resources>

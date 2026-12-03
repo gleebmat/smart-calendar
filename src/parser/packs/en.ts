@@ -1,7 +1,7 @@
 import type { Chrono } from 'chrono-node';
 import * as chronoEn from 'chrono-node/en';
 import type { LanguagePack } from '../types';
-import { withDottedDates, withExtraGrammar, words } from './common';
+import { withDottedDates, withExtraGrammar, withStrictTimezones, words } from './common';
 
 /**
  * English as written in Europe. chrono's en.GB reads 12/03 as 12 March (good) but also reads
@@ -35,10 +35,12 @@ const NUMBER = 'one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a
 export const en: LanguagePack = {
   code: 'en',
   label: 'English',
-  chrono: withExtraGrammar(withDottedDates(europeanEnglish()), {
+  chrono: withExtraGrammar(withDottedDates(withStrictTimezones(europeanEnglish())), {
     dayOnly: new RegExp(`(?<![\\w])(?:on\\s+)?the\\s+(\\d{1,2})(?:st|nd|rd|th)\\b(?!\\s*(?:of\\s+)?(?:${MONTHS}))`, 'i'),
     nextWeekDay: new RegExp(`(?<![\\w])next\\s+week(?:'s)?\\s+(?:on\\s+)?(${WEEKDAYS.flat().join('|')})\\b`, 'i'),
     twelveHour: true,
+    clock: 'en',
+    weekend: /(?<![\p{L}])(?:on\s+|over\s+)?(?:the\s+|this\s+|(next|coming)\s+)weekend(?![\p{L}])/iu,
     between: /(?<![\w])between\s+(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?\s+and\s+(\d{1,2})(?:[:.](\d{2}))?\s*(am|pm)?/i,
     weekdays: WEEKDAYS,
   }),

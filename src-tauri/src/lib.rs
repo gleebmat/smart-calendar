@@ -9,6 +9,7 @@ use tauri::State;
 
 #[cfg(desktop)]
 mod desktop;
+mod google;
 #[cfg(desktop)]
 mod selection;
 
@@ -73,7 +74,16 @@ pub fn run() {
         .plugin(tauri_plugin_sql::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
-        .invoke_handler(tauri::generate_handler![take_capture, fetch_ics])
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![
+            take_capture,
+            fetch_ics,
+            google::google_status,
+            google::google_set_client,
+            google::google_sign_in,
+            google::google_sign_out,
+            google::google_api,
+        ])
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(

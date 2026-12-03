@@ -90,8 +90,20 @@ export function parseEvent(input: string, options: ParseOptions = {}): ParsedEve
   let place: Place | null = null;
   const locationLabel = label('location');
   if (locationLabel) {
-    place = { value: locationLabel.value, cut: [lines[locationLabel.line].start, locationLabel.end], confidence: 'high' };
-    blocked.push([locationLabel.start, locationLabel.end]);
+    // "Location: Cafe Luna, Monday 3pm, coffee with Sarah": the place ends before the part with a date.
+    const parts = locationLabel.value.split(/(?<=,)\s+/);
+    let keep = parts.length;
+    for (let i = 1; i < parts.length; i++) {
+      if (collectHits(parts.slice(i).join(' '), packs, now, []).length) {
+        keep = i;
+        break;
+      }
+    }
+    const value = parts.slice(0, keep).join(' ').replace(/,$/, '');
+    const end = locationLabel.start + value.length;
+    place = { value, cut: [lines[locationLabel.line].start, end], confidence: 'high' };
+    blocked.push([locationLabel.start, end]);
+    if (keep < parts.length) labels.splice(labels.indexOf(locationLabel), 1);
   }
   for (const re of [ROOM, HALL, MEETING_URL]) {
     for (const m of text.matchAll(re)) {
@@ -105,7 +117,7 @@ export function parseEvent(input: string, options: ParseOptions = {}): ParsedEve
   // 2. Dates and times from every language pack; overlapping finds keep the longest.
   const raw = collectHits(text, packs, now, blocked);
   const lang = detectLanguage(text, packs, raw);
-  const hits = keepLongest(raw, lang);
+  const hits = mergeWeekdayDate(keepLongest(raw, lang), text);
   const ordered = lang ? [lang, ...packs.filter((p) => p !== lang)] : packs;
 
   // 2b. Repetition: "every Monday", "täglich", "Mo–Fr ... bis 31.03.". Its dates describe the rule.
@@ -143,6 +155,13 @@ export function parseEvent(input: string, options: ParseOptions = {}): ParsedEve
         break;
       }
     }
+  }
+
+  // "till late", "open end", "bis spät": says the end is open. Cut from the title, the end stays the default.
+  for (const m of text.matchAll(OPEN_END)) {
+    const r: Range = [m.index, m.index + m[0].length];
+    spans.push({ start: r[0], end: r[1], role: 'when' });
+    cuts.push(r);
   }
 
   // 3. Deadline: a cue word right before the date ("due Friday", "bis 15.12.") ...
@@ -212,6 +231,10 @@ export function parseEvent(input: string, options: ParseOptions = {}): ParsedEve
   }
   const titleSource = titleLine >= 0 ? lines[titleLine].text : '';
   if (kind === 'event' && ordered.some((p) => p.deadlineNouns.test(titleSource))) kind = 'deadline';
+  // "Deadline: Friday 12:00" leaves no title, but says what it is.
+  if (kind === 'event' && !title && ordered.some((p) => p.deadlineNouns.test(text))) kind = 'deadline';
+  // "tomorrow at Starbucks with Anna at 4": the place took the noun, "with Anna" alone is no title.
+  if (place && /^(?:with|mit)\s+\S/i.test(title)) title = (lang?.code === 'de' ? 'Treffen ' : 'Meeting ') + title.charAt(0).toLowerCase() + title.slice(1);
   if (!title) {
     title = fallbackTitle(kind, lang);
     titleConfidence = 'low';
@@ -302,7 +325,7 @@ export function parseWhen(
   const raw = collectHits(text, packs, now, []);
   const lang = detectLanguage(text, packs, raw);
   const ordered = lang ? [lang, ...packs.filter((p) => p !== lang)] : packs;
-  const when = resolveWhen(keepLongest(raw, lang), text, current, () => false);
+  const when = resolveWhen(mergeWeekdayDate(keepLongest(raw, lang), text), text, current, () => false);
   if (!when.start) return null;
   let end = when.end;
   if (!end && when.timeHit && !when.allDay) {
@@ -355,7 +378,13 @@ function maskForChrono(text: string, blocked: Range[], packs: LanguagePack[]): s
   let out = text
     .replace(PART_OF_DAY, (m, prev: string) => (DAY_WORDS.has(prev.toLowerCase()) ? m : '#'.repeat(m.length)))
     .replace(ONE_ON_ONE, '###')
-    .replace(TIME_THEN_MONTH, '$1;');
+    .replace(TIME_THEN_MONTH, '$1;')
+    // "um 3 am Freitag", "10:15–11:45 am 15.": German "am" (on) before a day, never a.m.
+    .replace(/(?<=\d) (?=am\s+(?:\d{1,2}\.|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|wochenende|nächste|kommende|ersten|letzten)(?![\p{L}]))/giu, ';')
+    // "um 3 nächste Woche Montag": chrono's German reads "3 nächste Woche" as a number of weeks.
+    .replace(/(?<=[\p{L}\d]) (?=(?:nächste|kommende)[nrs]?\s+Woche)/giu, ';')
+    // "in 2 days 15h": chrono reads "2 days 15h" as one length of time. The 15h is a clock time.
+    .replace(/(?<=(?:days?|weeks?|tagen?|wochen?)) (?=\d{1,2}h(?:\d{2})?(?![\p{L}\d]))/giu, ';');
   // "Mon–Fri 9:00–17:00 until 31 March": chrono reads "17:00 until 31 March" as one broken range and
   // drops it. In a repeating event "until" always starts the end date, so it is kept apart.
   if (packs.some((p) => REPEAT_KEYS.some((k) => p.repeat[k].test(text)))) out = out.replace(UNTIL_DATE, ';');
@@ -411,6 +440,70 @@ function fixGermanTomorrow(r: ParsedResult, now: Date) {
   }
 }
 
+/** Finds whose clock time came from a part of the day ("tomorrow morning" = 9:00), not from the text. */
+const VAGUE_TIME = new WeakSet<ParsedResult>();
+const PART_HOURS: [RegExp, number][] = [
+  [/(?<![\p{L}])(?:afternoon|nachmittags?)(?![\p{L}])/iu, 14],
+  [/(?<![\p{L}])(?:lunch\s*time|mittags?)(?![\p{L}])/iu, 12],
+  [/(?<![\p{L}])(?:evening|tonight|abends?)(?![\p{L}])/iu, 19],
+  [/(?<![\p{L}])(?:night|nachts?)(?![\p{L}])/iu, 20],
+  [/(?<![\p{L}])(?:morning|früh|morgens|vormittags?|heute\s+morgen)(?![\p{L}])/iu, 9],
+];
+
+/**
+ * "tomorrow morning", "heute Abend": a typical time for that part of the day, marked as a guess.
+ * "morgen früh" (chrono reads only "morgen") takes the word after it too: returns how many characters.
+ */
+function fixPartOfDay(r: ParsedResult, after: string): number {
+  if (r.start.isCertain('hour')) return 0;
+  const next = dateKnown(r.start) ? /^\s+(?:früh|morgens|vormittags?|mittags?|nachmittags?|abends?|nachts?|in the (?:morning|afternoon|evening))(?![\p{L}])/iu.exec(after) : null;
+  // "morgen früh 7 Uhr": the clock time follows, so the part of the day only narrows it down.
+  if (/^\s*(?:um\s+|at\s+|gegen\s+|ab\s+)?\d/i.test(after.slice(next?.[0].length ?? 0))) return 0;
+  const words = r.text + (next?.[0] ?? '');
+  for (const [re, hour] of PART_HOURS) {
+    if (!re.test(words)) continue;
+    const s = r.start as ParsedComponents & { assign(k: string, v: number): unknown };
+    s.assign('hour', hour);
+    s.assign('minute', 0);
+    (r as { end: ParsedResult['end'] }).end = undefined;
+    VAGUE_TIME.add(r);
+    return next?.[0].length ?? 0;
+  }
+  return 0;
+}
+
+const GERMAN_DAY_AFTER =
+  /^\s+(?:\d{1,2}\.|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|wochenende|nächste|kommende|ersten|letzten|mo|di|mi|do|fr|sa|so)(?![\p{L}])/iu;
+
+const OPEN_END = /(?<![\p{L}])(?:(?:till|until|til|to)\s+late|(?:bis\s+)?open[- ]?end|bis\s+(?:spät|in\s+die\s+nacht))(?![\p{L}])/giu;
+
+/**
+ * "Freitag, den 11.12.", "Friday, the 11th": a weekday and the date it names are one find. Without
+ * this the weekday wins (it comes first) and "den 11.12." ends up in the title.
+ */
+function mergeWeekdayDate(hits: Hit[], text: string): Hit[] {
+  const out: Hit[] = [];
+  for (let i = 0; i < hits.length; i++) {
+    const a = hits[i];
+    const b = hits[i + 1];
+    const s = a.r.start;
+    if (
+      b &&
+      s.isCertain('weekday') &&
+      !s.isCertain('day') &&
+      !timeKnown(s) &&
+      b.r.start.isCertain('day') &&
+      /^\s*,?\s*(?:den|the)?\s*$/i.test(text.slice(a.end, b.start))
+    ) {
+      out.push({ ...b, start: a.start });
+      i++;
+      continue;
+    }
+    out.push(a);
+  }
+  return out;
+}
+
 function collectHits(text: string, packs: LanguagePack[], now: Date, blocked: Range[]): Hit[] {
   const out: Hit[] = [];
   const masked = maskForChrono(text, blocked, packs);
@@ -419,11 +512,21 @@ function collectHits(text: string, packs: LanguagePack[], now: Date, blocked: Ra
       const start = r.index + (r.text.length - r.text.trimStart().length);
       if (NOT_A_DATE.test(r.text.trim())) continue;
       fixGermanTomorrow(r, now);
-      if (pack.code === 'en') fixSmallHours(r);
       let end = r.index + r.text.trimEnd().length;
+      const after = text.slice(end, end + 24);
+      // "Kaffee um 3" is 15:00 in German too; "um 3 Uhr", "3 Uhr morgens" stay as written.
+      const morning =
+        /^\s*(?:in the morning|morgens|früh|nachts)(?![\p{L}])/iu.test(after) ||
+        (/^\s*a\.?m\.?(?![\p{L}])/iu.test(after) && !GERMAN_DAY_AFTER.test(after.replace(/^\s*am/i, ''))) ||
+        /(?<![\p{L}])(?:morning|früh|morgens|heute\s+morgen)\s*(?:um\s+|at\s+)?$/iu.test(text.slice(Math.max(0, start - 20), start));
+      const withUhr = /\d\s*(?:uhr|h)(?![\p{L}])/iu.test(r.text) || /^\s*(?:uhr|h)(?![\p{L}])/iu.test(after);
+      if (!morning && (pack.code === 'en' || !withUhr)) fixSmallHours(r);
+      end += fixPartOfDay(r, text.slice(end));
       if (/\p{L}/u.test(text[start - 1] ?? '') && /^\p{L}/u.test(r.text)) continue;
       if (/\p{L}/u.test(text[end] ?? '') && /\p{L}$/u.test(r.text)) continue;
       if (DURATION_ONLY.test(r.text)) continue;
+      // "um 3 am Freitag", "10:15–11:45 am 15.": German "am" (on) before a day, not English a.m.
+      if (pack.code === 'en' && /\d\s*am$/i.test(r.text.trimEnd()) && GERMAN_DAY_AFTER.test(text.slice(end))) continue;
       const uhr = /^\s*Uhr(?![\p{L}])/iu.exec(text.slice(end));
       if (uhr) end += uhr[0].length;
       out.push({ r, pack, start, end, rank });
@@ -499,6 +602,8 @@ function resolveWhen(
     end = startOfDay(primary.r.end.date()); // "Mon - Wed": the last day, inclusive
     if (end < start) end = start;
   }
+  // "tomorrow morning" was turned into 9:00: a guess, shown with "check".
+  if (timeHit && VAGUE_TIME.has(timeHit.r)) confidence = 'low';
   return { start, end, allDay, confidence, used: used.sort((a, b) => a.start - b.start), timeHit };
 }
 
@@ -609,6 +714,14 @@ function findLoosePlace(text: string, packs: LanguagePack[], hits: Hit[]): Place
           valueStart += vague[0].length;
         }
         valueEnd = valueStart + value.length;
+        // "at Siemens in Munich": the city belongs to the place.
+        if (p.code === 'en' && prep === 'at') {
+          const city = /^\s+in\s+(\p{Lu}[\p{L}'’.-]*(?:\s+\p{Lu}[\p{L}'’.-]*)*)/u.exec(text.slice(valueEnd));
+          if (city && !hits.some((h) => h.start >= valueEnd && h.start < valueEnd + city[0].length) && !packs.some((q) => q.calendarWords.test(city[1].split(/\s+/)[0]))) {
+            value = `${value}, ${city[1]}`;
+            valueEnd += city[0].length;
+          }
+        }
         const firstWord = value.replace(/^(?:the|der|die|das|dem|den)\s+/i, '').split(/\s+/)[0] ?? '';
         if (!/\p{L}/u.test(value) || packs.some((q) => q.calendarWords.test(firstWord))) continue;
         found.push({
@@ -681,7 +794,7 @@ function cleanTitle(text: string, from: number, to: number, cuts: Range[], packs
   // is an instruction, not part of the name. It moves to the description.
   let clause = '';
   const tailClause = new RegExp(`${MARK}\\s*,\\s*(\\p{Ll}[^${MARK}]*?\\s[^${MARK}]*)$`, 'u').exec(s);
-  if (tailClause) {
+  if (tailClause && /\p{L}{2}/u.test(s.slice(0, tailClause.index))) {
     clause = tailClause[1].trim();
     s = s.slice(0, tailClause.index + 1);
   }

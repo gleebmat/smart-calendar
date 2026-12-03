@@ -1,6 +1,6 @@
 import * as chronoDe from 'chrono-node/de';
 import type { LanguagePack } from '../types';
-import { withDottedDates, withExtraGrammar, words } from './common';
+import { withDottedDates, withExtraGrammar, withStrictTimezones, words } from './common';
 
 // Only words that can be cut from the title. Nouns like "Abgabe" stay in it (see deadlineNouns).
 const deadlineCues = [
@@ -20,10 +20,15 @@ const ZAHL = 'ein|einen|eine|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|el
 export const de: LanguagePack = {
   code: 'de',
   label: 'Deutsch',
-  chrono: withExtraGrammar(withDottedDates(chronoDe.casual.clone()), {
+  chrono: withExtraGrammar(withDottedDates(withStrictTimezones(chronoDe.casual.clone())), {
     dayOnly: new RegExp(`(?<![\\p{L}])am\\s+(\\d{1,2})\\.(?!\\d)(?!\\s*(?:${MONATE}|\\d{1,2}\\.\\s*\\d|\\d{4}))`, 'iu'),
-    nextWeekDay: new RegExp(`(?<![\\p{L}])(?:nächste|kommende)n?\\s+Woche\\s+(?:am\\s+)?(${WOCHENTAGE.flat().join('|')})(?![\\p{L}])`, 'iu'),
+    nextWeekDay: new RegExp(
+      `(?<![\\p{L}])(?:(?:nächste|kommende)n?\\s+Woche\\s+(?:am\\s+)?(${WOCHENTAGE.flat().join('|')})|(${WOCHENTAGE.flat().join('|')})\\s+(?:der\\s+)?(?:nächsten|kommenden)\\s+Woche)(?![\\p{L}])`,
+      'iu',
+    ),
     twelveHour: false,
+    clock: 'de',
+    weekend: /(?<![\p{L}])(?:am\s+|übers?\s+)?(?:(nächste[sn]?|kommende[sn]?)\s+|diese[sm]?\s+)?Wochenende(?![\p{L}])/iu,
     between: /(?<![\p{L}])zwischen\s+(\d{1,2})(?:[:.](\d{2}))?\s*()(?:uhr\s+)?und\s+(\d{1,2})(?:[:.](\d{2}))?\s*()(?:uhr)?/iu,
     weekdays: WOCHENTAGE,
   }),

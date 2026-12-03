@@ -3,7 +3,7 @@
  * scrollable columns (start hour and minute, end hour and minute). Every click updates the event
  * right away; the panel stays open until the When field is left.
  */
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { addDays, addMinutes, formatWeekday, sameDay, startOfDay } from '../lib/dates';
 import { MonthGrid } from './MonthGrid';
 
@@ -100,31 +100,124 @@ export function WhenPicker({ start, end, allDay, deadline, now, onChange }: Prop
           </div>
         )}
       </div>
+      <div className="picker-keys" aria-hidden="true">
+        <kbd>↑</kbd>
+        <kbd>↓</kbd> {allDay ? '±1 day' : '±15 min'}
+        {!allDay && !deadline && (
+          <>
+            {' · '}
+            <kbd>Shift</kbd> <kbd>↑</kbd>
+            <kbd>↓</kbd> end
+          </>
+        )}
+        {' · '}
+        <kbd>PgUp</kbd> <kbd>PgDn</kbd> day
+      </div>
     </div>
   );
 }
 
-/** One scrollable column of numbers. The chosen one is kept in view; the wheel scrolls as usual. */
+/**
+ * One column of numbers that works like a wheel: whatever stops in the middle band is chosen. It can be
+ * scrolled with a mouse wheel (one notch = one step), a touchpad, a finger (with momentum), dragged with
+ * the mouse, or a number can simply be clicked.
+ */
 function TimeColumn({ label, values, value, onPick }: { label: string; values: number[]; value: number; onPick: (v: number) => void }) {
   const list = useRef<HTMLDivElement>(null);
   // Minutes not on the 5-minute grid (14:37) still highlight the nearest one.
-  const nearest = values.reduce((a, b) => (Math.abs(b - value) < Math.abs(a - value) ? b : a), values[0]);
+  const index = values.reduce((best, v, i) => (Math.abs(v - value) < Math.abs(values[best] - value) ? i : best), 0);
+  const live = useRef({ index, onPick, values });
+  live.current = { index, onPick, values };
+  const drag = useRef<{ y: number; top: number; moved: boolean } | null>(null);
+  const settleTimer = useRef(0);
+  const placed = useRef(false);
+
+  const rowHeight = () => list.current?.querySelector('button')?.offsetHeight ?? 30;
+  const indexAtCentre = () => {
+    const el = list.current;
+    if (!el) return live.current.index;
+    return Math.max(0, Math.min(live.current.values.length - 1, Math.round(el.scrollTop / rowHeight())));
+  };
+  const choose = (i: number) => {
+    if (i !== live.current.index) live.current.onPick(live.current.values[i]);
+  };
+
+  // Keep the chosen number in the middle when it changes from outside (a chip, the text, the keyboard).
   useLayoutEffect(() => {
     const el = list.current;
-    const on = el?.querySelector<HTMLElement>('.on');
-    if (!el || !on) return;
-    const target = on.offsetTop - el.clientHeight / 2 + on.offsetHeight / 2;
-    if (Math.abs(el.scrollTop - target) > on.offsetHeight) el.scrollTo({ top: target, behavior: 'smooth' });
-  }, [nearest]);
+    if (!el || drag.current) return;
+    const top = index * rowHeight();
+    if (Math.abs(el.scrollTop - top) < 2) return;
+    el.scrollTo({ top, behavior: placed.current ? 'smooth' : 'auto' });
+    placed.current = true;
+  }, [index]);
+
+  // A mouse wheel moves one step per notch. Touchpads send small deltas and scroll natively (snapping).
+  useEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const notch = e.deltaMode !== 0 || Math.abs(e.deltaY) >= 50;
+      if (!notch) return;
+      e.preventDefault();
+      const i = Math.max(0, Math.min(live.current.values.length - 1, live.current.index + Math.sign(e.deltaY)));
+      choose(i);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   return (
     <div className="tcol">
       <span className="tcol-label">{label}</span>
-      <div className="tcol-list" ref={list}>
-        {values.map((v) => (
-          <button type="button" key={v} className={v === nearest ? 'on' : ''} onClick={() => onPick(v)}>
-            {String(v).padStart(2, '0')}
-          </button>
-        ))}
+      <div className="tcol-wheel">
+        <div
+          className="tcol-list"
+          ref={list}
+          onScroll={() => {
+            if (drag.current) return;
+            window.clearTimeout(settleTimer.current);
+            // Scrolling has stopped (momentum and snapping included): take the number in the middle.
+            settleTimer.current = window.setTimeout(() => choose(indexAtCentre()), 140);
+          }}
+          onPointerDown={(e) => {
+            if (e.pointerType !== 'mouse' || e.button !== 0 || !list.current) return;
+            drag.current = { y: e.clientY, top: list.current.scrollTop, moved: false };
+          }}
+          onPointerMove={(e) => {
+            const d = drag.current;
+            const el = list.current;
+            if (!d || !el) return;
+            const dy = e.clientY - d.y;
+            if (!d.moved && Math.abs(dy) > 3) {
+              d.moved = true;
+              el.setPointerCapture(e.pointerId);
+              el.classList.add('grabbing');
+            }
+            if (d.moved) el.scrollTop = d.top - dy;
+          }}
+          onPointerUp={() => {
+            const d = drag.current;
+            const el = list.current;
+            drag.current = null;
+            if (!d?.moved || !el) return;
+            el.classList.remove('grabbing');
+            const i = indexAtCentre();
+            el.scrollTo({ top: i * rowHeight(), behavior: 'smooth' });
+            choose(i);
+          }}
+          onPointerCancel={() => {
+            drag.current = null;
+            list.current?.classList.remove('grabbing');
+          }}
+        >
+          {values.map((v, i) => (
+            <button type="button" tabIndex={-1} key={v} className={i === index ? 'on' : ''} onClick={() => choose(i)}>
+              {String(v).padStart(2, '0')}
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );

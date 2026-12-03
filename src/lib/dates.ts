@@ -106,3 +106,26 @@ export function relativeDay(day: Date, now = new Date()): string {
   if (days === 1) return 'tomorrow';
   return `in ${days} days`;
 }
+
+/**
+ * Arrow keys in the When field: ↑/↓ move the event by 15 minutes (a day when it is all day), Shift with
+ * ↑/↓ moves only the end, PageUp/PageDown move it by a day. Null for other keys.
+ */
+export function nudgeWhen(
+  key: string,
+  shift: boolean,
+  start: Date,
+  end: Date,
+  allDay: boolean,
+  deadline: boolean,
+): { start: Date; end: Date } | null {
+  const dir = key === 'ArrowUp' || key === 'PageUp' ? 1 : key === 'ArrowDown' || key === 'PageDown' ? -1 : 0;
+  if (!dir) return null;
+  if (key.startsWith('Page') || allDay) return { start: addDays(start, dir), end: addDays(end, dir) };
+  if (shift && !deadline) {
+    const ne = addMinutes(end, dir * 15);
+    return ne > start ? { start, end: ne } : { start, end };
+  }
+  const ns = addMinutes(start, dir * 15);
+  return { start: ns, end: deadline ? ns : addMinutes(end, dir * 15) };
+}
