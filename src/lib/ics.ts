@@ -4,7 +4,7 @@
 import ICAL from 'ical.js';
 import { addDays, DAY_MS, startOfDay } from './dates';
 import type { CalendarEvent, EventDraft } from './model';
-import { defaultColor } from './model';
+import { autoColor } from './model';
 
 // ------------------------------------------------------------------------------------------------
 // Export
@@ -85,12 +85,13 @@ export function fromIcs(text: string, now = new Date()): EventDraft[] {
     if (ev.isRecurrenceException()) continue; // the base event's iterator covers it
     const categories = String(vevent.getFirstPropertyValue('categories') ?? '').toLowerCase();
     const kind = categories.includes('deadline') ? 'deadline' : 'event';
+    const title = ev.summary || 'Untitled';
     const base = {
-      title: ev.summary || 'Untitled',
+      title,
       location: ev.location ?? '',
       description: ev.description ?? '',
       kind,
-      color: defaultColor(kind),
+      color: autoColor(title, kind),
       source: '',
       externalSource: 'ics',
     } as const;

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Calendars } from './components/Calendars';
 import { QuickAdd } from './components/QuickAdd';
 import type { QuickAddProps } from './components/QuickAdd';
 import { Icon } from './components/Icon';
@@ -10,6 +11,7 @@ import { fromIcs, toIcs } from './lib/ics';
 import type { CalendarEvent } from './lib/model';
 import { isTauri, QUICK_ADD_KEYS } from './lib/platform';
 import { onEventsChanged, store } from './lib/store';
+import { loadSubscriptions, SYNC_EVERY_MS, syncAll } from './lib/subscriptions';
 import { applyTheme, initialTheme } from './lib/theme';
 import type { Theme } from './lib/theme';
 
@@ -24,6 +26,17 @@ export function CalendarApp() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [menuOpen, setMenuOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [calendarsOpen, setCalendarsOpen] = useState(false);
+  const busy = !!modal || calendarsOpen; // a dialog is open: shortcuts and paste belong to it
+
+  // Subscribed calendars (Google, Outlook): refresh on start and every 15 minutes, quietly.
+  useEffect(() => {
+    if (!loadSubscriptions().length) return;
+    const run = () => void syncAll();
+    run();
+    const t = setInterval(run, SYNC_EVERY_MS);
+    return () => clearInterval(t);
+  }, []);
 
   const load = useCallback(async () => setEvents(await store.all()), []);
   useEffect(() => {
@@ -66,7 +79,7 @@ export function CalendarApp() {
   // T jumps to today, arrows move between weeks.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (modal) return;
+      if (busy) return;
       const typing = (e.target as HTMLElement).closest('input, textarea, [contenteditable]');
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
         e.preventDefault();
@@ -83,18 +96,18 @@ export function CalendarApp() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [modal]);
+  }, [busy]);
 
   // Pasting anywhere in the calendar opens the card with the pasted text.
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if (modal || (e.target as HTMLElement).closest('input, textarea')) return;
+      if (busy || (e.target as HTMLElement).closest('input, textarea')) return;
       const text = e.clipboardData?.getData('text/plain');
       if (text?.trim()) open({ initialText: text });
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, [modal]);
+  }, [busy]);
 
   // A soft glow follows the cursor, as on the hackathon site.
   const glow = useRef<HTMLDivElement>(null);
@@ -193,10 +206,15 @@ export function CalendarApp() {
                   <Icon name="download" /> Export all as .ics
                 </button>
                 <hr />
-                <button disabled title="Next step on the roadmap">
-                  <Icon name="sync" /> Sync with Google Calendar <span className="soon">SOON</span>
+                <button
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setCalendarsOpen(true);
+                  }}
+                >
+                  <Icon name="sync" /> Google &amp; Outlook calendars…
                 </button>
-                <div className="menu-note">.ics works with Google, Outlook and Apple Calendar.</div>
+                <div className="menu-note">.ics files work with Google, Outlook and Apple Calendar.</div>
               </div>
             )}
           </div>
@@ -238,6 +256,12 @@ export function CalendarApp() {
               setToast(modal.existing ? 'Saved' : `Added “${ev.title}”`);
             }}
           />
+        </div>
+      )}
+
+      {calendarsOpen && (
+        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setCalendarsOpen(false)}>
+          <Calendars onClose={() => setCalendarsOpen(false)} onToast={setToast} />
         </div>
       )}
 

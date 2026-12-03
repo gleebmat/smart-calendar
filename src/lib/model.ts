@@ -33,6 +33,10 @@ export interface CalendarEvent {
   /** Set once the event is synced elsewhere (Google Calendar, an .ics import). */
   externalId?: string;
   externalSource?: string;
+  /** Occurrences of one repeating event share this id. Each occurrence is a plain event of its own. */
+  seriesId?: string;
+  /** How the series repeats, in words: "Weekly on Mon–Fri until 31 Mar 2027". */
+  repeatLabel?: string;
 }
 
 export type EventDraft = Omit<CalendarEvent, 'id' | 'createdAt' | 'updatedAt'> & { id?: string };
@@ -47,4 +51,20 @@ export function colorOf(e: Pick<CalendarEvent, 'color' | 'kind'>): string {
 
 export function defaultColor(kind: EventKind): ColorKey {
   return kind === 'deadline' ? 'rose' : 'blue';
+}
+
+/** Colours an event gets by itself; rose is kept for deadlines. */
+const EVENT_COLORS: ColorKey[] = ['blue', 'green', 'amber', 'violet', 'slate'];
+
+/**
+ * A colour that follows from the title, so the week is not one block of blue and the same kind of
+ * event always looks the same: every "Work" one colour, every "Gym" another. Deadlines stay rose.
+ */
+export function autoColor(title: string, kind: EventKind): ColorKey {
+  if (kind === 'deadline') return 'rose';
+  const key = title.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!key) return 'blue';
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+  return EVENT_COLORS[(h >>> 0) % EVENT_COLORS.length];
 }

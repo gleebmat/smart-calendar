@@ -11,6 +11,12 @@ export interface EventStore {
   save(draft: EventDraft): Promise<CalendarEvent>;
   saveMany(drafts: EventDraft[]): Promise<number>;
   remove(id: string): Promise<void>;
+  /** Inserts or overwrites many events at once (one change notice). */
+  putMany(drafts: EventDraft[]): Promise<number>;
+  /** Removes a repeating event: every occurrence, or those from `from` (ISO start) on. */
+  removeSeries(seriesId: string, from?: string): Promise<number>;
+  /** Replaces everything that came from one source (a calendar subscription) with `drafts`. */
+  replaceSource(source: string, drafts: EventDraft[]): Promise<number>;
 }
 
 const CHANGED = 'smac:events-changed';
@@ -67,6 +73,29 @@ class LocalStore implements EventStore {
   async remove(id: string) {
     this.write(this.read().filter((e) => e.id !== id));
   }
+  async putMany(drafts: EventDraft[]) {
+    const list = this.read();
+    const at = new Map(list.map((e, i) => [e.id, i]));
+    for (const d of drafts) {
+      const i = d.id !== undefined ? at.get(d.id) : undefined;
+      if (i !== undefined) list[i] = stamp(d, list[i]);
+      else list.push(stamp(d));
+    }
+    this.write(list);
+    return drafts.length;
+  }
+  async removeSeries(seriesId: string, from?: string) {
+    const list = this.read();
+    const keep = list.filter((e) => e.seriesId !== seriesId || (from !== undefined && e.start < from));
+    this.write(keep);
+    return list.length - keep.length;
+  }
+  async replaceSource(source: string, drafts: EventDraft[]) {
+    const list = this.read().filter((e) => e.externalSource !== source);
+    for (const d of drafts) list.push(stamp({ ...d, externalSource: source }));
+    this.write(list);
+    return drafts.length;
+  }
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -86,6 +115,8 @@ type Row = {
   updated_at: string;
   external_id: string | null;
   external_source: string | null;
+  series_id: string | null;
+  repeat_label: string | null;
 };
 
 const SCHEMA = `CREATE TABLE IF NOT EXISTS events (
@@ -107,6 +138,9 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_start ON events(start);
 CREATE UNIQUE INDEX IF NOT EXISTS events_external ON events(external_source, external_id);`;
 
+/** Columns added after the first release; adding one that exists fails harmlessly. */
+const MIGRATIONS = ['ALTER TABLE events ADD COLUMN series_id TEXT', 'ALTER TABLE events ADD COLUMN repeat_label TEXT'];
+
 const fromRow = (r: Row): CalendarEvent => ({
   id: r.id,
   title: r.title,
@@ -122,6 +156,8 @@ const fromRow = (r: Row): CalendarEvent => ({
   updatedAt: r.updated_at,
   externalId: r.external_id ?? undefined,
   externalSource: r.external_source ?? undefined,
+  seriesId: r.series_id ?? undefined,
+  repeatLabel: r.repeat_label ?? undefined,
 });
 
 class SqliteStore implements EventStore {
@@ -131,6 +167,8 @@ class SqliteStore implements EventStore {
       const { default: Database } = await import('@tauri-apps/plugin-sql');
       const db = await Database.load('sqlite:smac.db');
       for (const stmt of SCHEMA.split(';').map((s) => s.trim()).filter(Boolean)) await db.execute(stmt);
+      for (const stmt of MIGRATIONS) await db.execute(stmt).catch(() => undefined);
+      await db.execute('CREATE INDEX IF NOT EXISTS events_series ON events(series_id)');
       return db;
     })();
   }
@@ -144,11 +182,12 @@ class SqliteStore implements EventStore {
     const verb = ignoreDuplicates ? 'INSERT OR IGNORE' : 'INSERT OR REPLACE';
     const res = await db.execute(
       `${verb} INTO events (id, title, start, end, all_day, kind, location, description, color, source,
-        created_at, updated_at, external_id, external_source)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+        created_at, updated_at, external_id, external_source, series_id, repeat_label)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
       [
         ev.id, ev.title, ev.start, ev.end, ev.allDay ? 1 : 0, ev.kind, ev.location, ev.description, ev.color,
-        ev.source, ev.createdAt, ev.updatedAt, ev.externalId ?? null, ev.externalSource ?? null,
+        ev.source, ev.createdAt, ev.updatedAt, ev.externalId ?? null, ev.externalSource ?? null, ev.seriesId ?? null,
+        ev.repeatLabel ?? null,
       ],
     );
     return res.rowsAffected;
@@ -175,6 +214,45 @@ class SqliteStore implements EventStore {
     const db = await this.db;
     await db.execute('DELETE FROM events WHERE id = $1', [id]);
     await announce();
+  }
+  async putMany(drafts: EventDraft[]) {
+    const db = await this.db;
+    await db.execute('BEGIN');
+    try {
+      for (const d of drafts) {
+        const old = d.id ? await db.select<Row[]>('SELECT * FROM events WHERE id = $1', [d.id]) : [];
+        await this.upsert(stamp(d, old[0] && fromRow(old[0])));
+      }
+      await db.execute('COMMIT');
+    } catch (e) {
+      await db.execute('ROLLBACK');
+      throw e;
+    }
+    await announce();
+    return drafts.length;
+  }
+  async removeSeries(seriesId: string, from?: string) {
+    const db = await this.db;
+    const res = from
+      ? await db.execute('DELETE FROM events WHERE series_id = $1 AND start >= $2', [seriesId, from])
+      : await db.execute('DELETE FROM events WHERE series_id = $1', [seriesId]);
+    await announce();
+    return res.rowsAffected;
+  }
+  async replaceSource(source: string, drafts: EventDraft[]) {
+    const db = await this.db;
+    // One transaction: the calendar never shows the subscription half gone.
+    await db.execute('BEGIN');
+    try {
+      await db.execute('DELETE FROM events WHERE external_source = $1', [source]);
+      for (const d of drafts) await this.upsert(stamp({ ...d, externalSource: source }), true);
+      await db.execute('COMMIT');
+    } catch (e) {
+      await db.execute('ROLLBACK');
+      throw e;
+    }
+    await announce();
+    return drafts.length;
   }
 }
 
