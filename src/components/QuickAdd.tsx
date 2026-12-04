@@ -5,9 +5,9 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { normalize, occurrences, parseEvent, parseWhen } from '../parser';
+import { hasLines, normalize, occurrences, parseEvent, parseLines, parseWhen } from '../parser';
 import type { EventKind, Repeat, Span, SpanRole } from '../parser';
-import { addMinutes, formatWhen, nudgeWhen, startOfDay } from '../lib/dates';
+import { addMinutes, defaultStart, formatWhen, nudgeWhen, startOfDay } from '../lib/dates';
 import type { CalendarEvent, ColorKey, EventDraft } from '../lib/model';
 import { COLOR_KEYS, COLORS, autoColor, newId } from '../lib/model';
 import { describeRepeat } from '../lib/repeatText';
@@ -37,7 +37,20 @@ const TOUCH = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: 
 
 export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }: QuickAddProps) {
   const [source, setSource] = useState(() => (existing ? existing.source : normalize(initialText)));
-  const parsed = useMemo(() => parseEvent(source), [source]);
+  // Line by line (title, when, where, notes) once the user starts a new line with Shift+Enter. Text
+  // that came with line breaks (pasted, captured with Ctrl+E, an event's saved text) keeps the
+  // automatic recognition, even if Shift+Enter is pressed in it later.
+  const [linesTyped, setLinesTyped] = useState(false);
+  const [linesCame, setLinesCame] = useState(() => source.includes('\n'));
+  const byLines = linesTyped && !linesCame && hasLines(source);
+  const parsed = useMemo(() => (byLines ? parseLines(source) : parseEvent(source)), [source, byLines]);
+  function onSourceChange(v: string) {
+    setSource(v);
+    if (!v.includes('\n')) {
+      setLinesTyped(false);
+      setLinesCame(false);
+    }
+  }
 
   // Fields edited by hand in this card; the text on top never overwrites them. An existing event starts
   // with none, so retyping its text ("Gym fri 18:00") changes title, date and time in one go.
@@ -312,18 +325,23 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             ref={sourceRef}
             value={source}
             spans={parsed.spans}
-            onChange={setSource}
+            spanBase={parsed.spanBase}
+            onChange={onSourceChange}
+            onLineBreak={() => setLinesTyped(true)}
+            onPasteLines={() => setLinesCame(true)}
             placeholder={
               existing
                 ? 'Retype to change it all at once: “Gym fri 18:00 at FitX”'
-                : 'Type or paste anything: “Dentist Tue 14:00”, “Abgabe bis 15.12.”'
+                : `Type or paste anything: “Dentist Tue 14:00”, “Abgabe bis 15.12.” ${TOUCH ? "↵" : "Shift+↵"} puts when and where on lines of their own.`
             }
           />
           <div className="qa-legend" aria-hidden="true">
+            {byLines && <span className="lines-on">line by line:</span>}
             <span className="title"><i />title</span>
             <span className="when"><i />when</span>
             <span className="location"><i />where</span>
             {kind === 'deadline' && <span className="deadline"><i />deadline cue</span>}
+            {byLines && <span className="lines-on">then notes</span>}
           </div>
       </>
 
@@ -360,7 +378,16 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
               setPickerOpen(true);
             }}
             onKeyDown={(e) => {
-              if (!start || e.altKey || e.ctrlKey || e.metaKey) return;
+              if (e.altKey || e.ctrlKey || e.metaKey) return;
+              if (!start) {
+                // Nothing picked yet: the first arrow takes the time the wheels already show.
+                if (!nudgeWhen(e.key, false, new Date(), new Date(), false, false)) return;
+                e.preventDefault();
+                const d = defaultStart(new Date());
+                onPick(d, kind === 'deadline' ? d : addMinutes(d, 60), false);
+                setPickerOpen(true);
+                return;
+              }
               const n = nudgeWhen(e.key, e.shiftKey, start, end ?? start, allDay, kind === 'deadline');
               if (!n) return;
               e.preventDefault();
@@ -568,13 +595,21 @@ function SourceInput({
   ref,
   value,
   spans,
+  spanBase,
   onChange,
+  onLineBreak,
+  onPasteLines,
   placeholder,
 }: {
   ref: React.Ref<HTMLTextAreaElement>;
   value: string;
   spans: Span[];
+  spanBase?: 'normalized' | 'raw';
   onChange: (v: string) => void;
+  /** Shift+Enter: the user starts a line of their own. */
+  onLineBreak: () => void;
+  /** Text with line breaks was pasted. */
+  onPasteLines: () => void;
   placeholder: string;
 }) {
   const mirror = useRef<HTMLDivElement>(null);
@@ -588,7 +623,7 @@ function SourceInput({
     el.style.height = `${el.scrollHeight + 3}px`;
   }, [value]);
 
-  const pieces = useMemo(() => paint(value, spans), [value, spans]);
+  const pieces = useMemo(() => paint(value, spans, spanBase), [value, spans, spanBase]);
 
   return (
     <div className="qa-source">
@@ -616,6 +651,18 @@ function SourceInput({
         spellCheck={false}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey) return;
+          if (e.shiftKey) onLineBreak();
+          else if (TOUCH) {
+            // A phone keyboard has no Shift+Enter: there Enter starts the next line, and Save saves.
+            e.stopPropagation();
+            onLineBreak();
+          }
+        }}
+        onPaste={(e) => {
+          if (/[\r\n]/.test(e.clipboardData.getData('text'))) onPasteLines();
+        }}
         onScroll={(e) => mirror.current && (mirror.current.scrollTop = e.currentTarget.scrollTop)}
       />
     </div>
@@ -626,10 +673,11 @@ function SourceInput({
  * Spans index the parser's normalised text; the textarea shows the raw text. Walk both strings to map
  * one onto the other (normalising only drops characters or swaps a space-like one for a space).
  */
-function paint(raw: string, spans: Span[]): { text: string; role: SpanRole | null }[] {
-  const norm = normalize(raw);
+function paint(raw: string, spans: Span[], base: 'normalized' | 'raw' = 'normalized'): { text: string; role: SpanRole | null }[] {
+  const norm = base === 'raw' ? raw : normalize(raw);
   const toRaw: number[] = [];
-  for (let i = 0, j = 0; i < raw.length && j < norm.length; i++) {
+  if (base === 'raw') for (let i = 0; i < raw.length; i++) toRaw[i] = i;
+  else for (let i = 0, j = 0; i < raw.length && j < norm.length; i++) {
     const same = raw[i] === norm[j] || (norm[j] === ' ' && /\s/.test(raw[i]) && raw[i] !== '\n');
     if (same) toRaw[j++] = i;
   }

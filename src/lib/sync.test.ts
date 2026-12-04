@@ -59,23 +59,39 @@ describe('Google Calendar mapping', () => {
 describe('arrow keys in the When field', () => {
   const s = new Date(2026, 11, 4, 15, 0);
   const e = new Date(2026, 11, 4, 16, 0);
-  it('↑ moves start and end 15 minutes later, ↓ earlier', () => {
-    expect(nudgeWhen('ArrowUp', false, s, e, false, false)).toEqual({ start: new Date(2026, 11, 4, 15, 15), end: new Date(2026, 11, 4, 16, 15) });
-    expect(nudgeWhen('ArrowDown', false, s, e, false, false)!.start).toEqual(new Date(2026, 11, 4, 14, 45));
+  it('↑ moves start and end 15 minutes earlier, ↓ later (earlier is above, as on the wheels)', () => {
+    expect(nudgeWhen('ArrowDown', false, s, e, false, false)).toEqual({ start: new Date(2026, 11, 4, 15, 15), end: new Date(2026, 11, 4, 16, 15) });
+    expect(nudgeWhen('ArrowUp', false, s, e, false, false)).toEqual({ start: new Date(2026, 11, 4, 14, 45), end: new Date(2026, 11, 4, 15, 45) });
+  });
+  it('lands on the quarter hour from odd minutes, keeping the length', () => {
+    const odd = new Date(2026, 11, 4, 14, 37);
+    const oddEnd = new Date(2026, 11, 4, 15, 37);
+    expect(nudgeWhen('ArrowDown', false, odd, oddEnd, false, false)).toEqual({ start: new Date(2026, 11, 4, 14, 45), end: new Date(2026, 11, 4, 15, 45) });
+    expect(nudgeWhen('ArrowUp', false, odd, oddEnd, false, false)!.start).toEqual(new Date(2026, 11, 4, 14, 30));
+  });
+  it('crosses midnight both ways', () => {
+    const late = new Date(2026, 11, 4, 23, 45);
+    expect(nudgeWhen('ArrowDown', false, late, new Date(2026, 11, 5, 0, 45), false, false)!.start).toEqual(new Date(2026, 11, 5, 0, 0));
+    const early = new Date(2026, 11, 5, 0, 0);
+    expect(nudgeWhen('ArrowUp', false, early, new Date(2026, 11, 5, 1, 0), false, false)!.start).toEqual(new Date(2026, 11, 4, 23, 45));
   });
   it('Shift changes only the end and never before the start', () => {
-    expect(nudgeWhen('ArrowUp', true, s, e, false, false)).toEqual({ start: s, end: new Date(2026, 11, 4, 16, 15) });
+    expect(nudgeWhen('ArrowDown', true, s, e, false, false)).toEqual({ start: s, end: new Date(2026, 11, 4, 16, 15) });
+    expect(nudgeWhen('ArrowUp', true, s, e, false, false)).toEqual({ start: s, end: new Date(2026, 11, 4, 15, 45) });
     const short = new Date(2026, 11, 4, 15, 15);
-    expect(nudgeWhen('ArrowDown', true, s, short, false, false)).toEqual({ start: s, end: short });
+    expect(nudgeWhen('ArrowUp', true, s, short, false, false)).toEqual({ start: s, end: short });
   });
   it('PageUp/PageDown and all-day events move by a day; other keys do nothing', () => {
-    expect(nudgeWhen('PageUp', false, s, e, false, false)!.start.getDate()).toBe(5);
-    expect(nudgeWhen('ArrowDown', false, s, e, true, false)!.start.getDate()).toBe(3);
+    expect(nudgeWhen('PageDown', false, s, e, false, false)!.start.getDate()).toBe(5);
+    expect(nudgeWhen('PageUp', false, s, e, false, false)!.start.getDate()).toBe(3);
+    expect(nudgeWhen('ArrowUp', false, s, e, true, false)!.start.getDate()).toBe(3);
+    expect(nudgeWhen('ArrowDown', false, s, e, true, false)!.start.getDate()).toBe(5);
     expect(nudgeWhen('Enter', false, s, e, false, false)).toBeNull();
   });
   it('deadlines keep end = start', () => {
-    const n = nudgeWhen('ArrowUp', false, s, s, false, true)!;
+    const n = nudgeWhen('ArrowDown', false, s, s, false, true)!;
     expect(n.end).toEqual(n.start);
+    expect(n.start).toEqual(new Date(2026, 11, 4, 15, 15));
   });
 });
 

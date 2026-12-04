@@ -67,6 +67,8 @@ export interface ParsedEvent {
   lang: string | null;
   /** Set when the text says the event repeats ("every Monday", "täglich", "Mo–Fr bis 31.03."). */
   repeat: Repeat | null;
+  /** What the spans index: the normalised text (default) or the input as given (line-by-line typing). */
+  spanBase?: 'normalized' | 'raw';
 }
 
 /**

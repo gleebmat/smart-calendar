@@ -10,6 +10,7 @@ use tauri::State;
 #[cfg(desktop)]
 mod desktop;
 mod accounts;
+mod backup;
 #[cfg(desktop)]
 mod selection;
 
@@ -90,6 +91,8 @@ pub fn run() {
             accounts::open_help,
         ])
         .setup(|app| {
+            // Before the web view opens the database (and migrates it): a copy, once per new version.
+            backup::on_start(app);
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
