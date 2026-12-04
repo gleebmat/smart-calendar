@@ -19,34 +19,29 @@
   <p class="lead">Last updated: 4 December 2026</p>
 
   <div class="card">
-    <b>In short:</b> SMAC has no server. Your calendar stays on your devices and, if you sign in, in your own Google or Microsoft account. The developer never receives your events, your account data or your sign-in.
+    <b>In short:</b> SMAC has no server. Your calendar stays on your devices and, if you sign in, in your own Google account. The developer never receives your events, your account data or your sign-in.
   </div>
 
   <h2>What SMAC stores on your device</h2>
   <p>Your events, your settings and, if you connect an account, the sign-in tokens for it. They are kept in the app's own data folder on your computer or phone. Text you select and turn into an event is read on the device and is not sent anywhere.</p>
 
   <h2>Signing in with Google</h2>
-  <p>If you choose <b>Sign in with Google</b>, SMAC asks for two permissions:</p>
+  <p>If you choose <b>Sign in with Google</b>, SMAC asks for three permissions:</p>
   <ul>
     <li><b>See, create and delete its own configuration data in your Google Drive</b> (<code>drive.appdata</code>). SMAC keeps one file, <code>smac-calendar.json</code>, with your SMAC events in the hidden app data folder of your Drive, so your other devices show the same calendar. SMAC cannot see any other file in your Drive, and the file does not appear in your Drive's file list.</li>
-    <li><b>See and download any calendar you can access</b> (<code>calendar.readonly</code>). SMAC lists your Google calendars and shows the events of the calendars you switch on, next to your SMAC events. It cannot change, add or delete anything in Google Calendar.</li>
+    <li><b>See the list of your Google calendars</b> (<code>calendar.calendarlist.readonly</code>), so you can choose which ones SMAC shows.</li>
+    <li><b>View and edit events on all your calendars</b> (<code>calendar.events</code>). SMAC shows the events of the calendars you switch on, next to your SMAC events. When you change or delete one of those events in SMAC, SMAC makes the same change in Google Calendar. It changes nothing you have not changed yourself, and it does not create, delete or share calendars.</li>
   </ul>
   <p>SMAC's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements. The data is used only to show your calendar in SMAC on your own devices. It is not sent to the developer or anyone else, not sold, not used for advertising, and not used to train AI models. No person reads it.</p>
 
-  <h2>Signing in with Microsoft</h2>
-  <p>If you choose <b>Sign in with Microsoft</b>, SMAC asks to read your profile (your name and email, to show which account is connected), read your calendars, and read and write its own folder in your OneDrive (<code>Apps/SMAC</code>), where it keeps the same <code>smac-calendar.json</code> file. It cannot change your Outlook calendars or see your other files.</p>
-
-  <h2>Connecting iCloud</h2>
-  <p>To show your iCloud calendars, SMAC uses your Apple ID and an app-specific password that you create at Apple. Both are stored on your device and sent only to Apple (<code>caldav.icloud.com</code>). SMAC only reads your iCloud calendars.</p>
-
-  <h2>Calendar links</h2>
-  <p>If you paste a calendar's link, SMAC downloads that calendar from the address you gave, on start and every 15 minutes.</p>
+  <h2>Calendar links (Outlook, iCloud and others)</h2>
+  <p>If you paste a calendar's link, SMAC downloads that calendar from the address you gave, on start and every 15 minutes. A link only lets SMAC read the calendar. If you change or delete one of its events in SMAC, the change is kept in SMAC (and, if you signed in with Google, in SMAC's file in your Drive, so your other devices show it); the original calendar is not changed.</p>
 
   <h2>Removing access and deleting data</h2>
   <ul>
     <li><b>Sign out</b> in SMAC (Calendars dialog) removes the account's calendars from SMAC and deletes the stored sign-in. For Google, SMAC also revokes its access.</li>
-    <li>You can remove SMAC's access at any time in your <a href="https://myaccount.google.com/permissions">Google account</a> or <a href="https://account.live.com/consent/Manage">Microsoft account</a>.</li>
-    <li>To delete SMAC's file in Google Drive: Drive → Settings → Manage apps → SMAC → Delete hidden app data. In OneDrive, delete the folder <code>Apps/SMAC</code>.</li>
+    <li>You can remove SMAC's access at any time in your <a href="https://myaccount.google.com/permissions">Google account</a>.</li>
+    <li>To delete SMAC's file in Google Drive: Drive → Settings → Manage apps → SMAC → Delete hidden app data.</li>
     <li>On Android, uninstalling SMAC deletes everything it stored on the phone. On a computer, the Windows uninstaller offers to delete the app data; otherwise delete SMAC's data folder.</li>
   </ul>
 

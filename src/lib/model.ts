@@ -37,6 +37,13 @@ export interface CalendarEvent {
   seriesId?: string;
   /** How the series repeats, in words: "Weekly on Mon–Fri until 31 Mar 2027". */
   repeatLabel?: string;
+  /**
+   * SMAC's own event standing in for an event from a link (or a calendar SMAC may only read): the
+   * user edited it here. Holds that event's key ("source|externalId"), which then stays hidden.
+   */
+  replaces?: string;
+  /** With `replaces`: the user deleted that event in SMAC. Not shown anywhere. */
+  hidden?: boolean;
 }
 
 export type EventDraft = Omit<CalendarEvent, 'id' | 'createdAt' | 'updatedAt'> & { id?: string };

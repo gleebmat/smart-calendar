@@ -37,10 +37,11 @@ Builds for every platform come from GitHub Actions: *Actions → Build → Run w
 - **Editing is retyping.** Open an event and type a new line ("Gym fri 18:00 at FitX") into the text field at the top: title, date, time and place change together. Anything you changed by hand stays.
 - **Suggestions for Title and Where.** An arrow on the right opens a list: what you used before (often and lately first), then common defaults. It opens by itself when the field is empty or marked "check".
 - **Day, 3 days or week** (<kbd>D</kbd>, <kbd>3</kbd>, <kbd>W</kbd>). Phones start in Day view with a strip of the week's days; swipe left or right to go on. Week view: drag over the hours you need to create an event for exactly that range (snaps to 15 minutes); a click gives a one-hour slot. One click on a card opens it in place with everything it holds, another click closes it, a double click edits. Cards lift and tilt toward the cursor (the same feel as the rooms on our hackathon 3D campus map).
-- **Colours by themselves.** An event's colour follows from its title, so every "Work" looks the same and the week isn't one block of blue. Deadlines are rose; each subscribed calendar gets its own colour.
+- **Colours by themselves.** An event's colour follows from its title, so every "Work" looks the same and the week isn't one block of blue. Deadlines are rose. Events from Google and from links are coloured the same way: it's one calendar.
 - **Sidebar.** Mini month, deadlines with the time left ("5 h 20 min left", "2 d left"), up next with a countdown; three at a time with a thin scrollbar.
-- **Sign in with Google, Microsoft or iCloud** (optional, see below): the same SMAC calendar on every device, and the account's own calendars shown next to it, read only. Nothing named SMAC appears in your Google, Outlook or Apple calendars.
-- **Any calendar by link (Outlook, iCloud, Google, school timetables).** Paste a calendar's secret iCal link (Calendars dialog, with step-by-step help) and SMAC keeps a copy up to date: on start and every 15 minutes. One way, no login.
+- **Sign in with Google** (optional, see below): the same SMAC calendar on every device, with the Google calendars you pick merged into it. Nothing named SMAC appears in your Google Calendar.
+- **Any calendar by link (Outlook, iCloud, Google, school timetables).** Paste a calendar's secret iCal link (Calendars dialog, with step-by-step help) and SMAC keeps a copy up to date: on start and every 15 minutes. No login.
+- **Edit any event.** Change or delete a Google event in SMAC and it changes in Google Calendar too. A linked calendar can't be changed through its link, so your edits of its events are kept in SMAC, on all your devices; the original calendar keeps its version.
 - **See what's connected.** The sidebar's *Calendars* list shows where your SMAC calendar is kept, every connected calendar and link, and a red dot when one has a problem.
 - **Import / export `.ics`.** Works with Google Calendar, Outlook and Apple Calendar. Recurring events are expanded.
 - **Light and dark theme**, keyboard first: <kbd>/</kbd> or <kbd>N</kbd> new event, <kbd>T</kbd> today, <kbd>←</kbd>/<kbd>→</kbd> back and forward; pasting anywhere opens the card.
@@ -56,47 +57,40 @@ Builds for every platform come from GitHub Actions: *Actions → Build → Run w
 
 Your calendar is stored **on the device** (an SQLite file in the app's data folder; in a browser, in the browser's storage). It works offline and needs no account. Export to `.ics` at any time.
 
-Open **Calendars** (menu, or *+ Connect…* in the sidebar). Each of Google, Outlook and iCloud has two ways in:
+Open **Calendars** (menu, or *+ Connect…* in the sidebar):
 
-| | Sign in | Paste a link |
-|---|---|---|
-| Google | **Sign in with Google** | the calendar's *Secret address in iCal format* |
-| Outlook / Microsoft 365 | **Sign in with Microsoft** | a *published* calendar's ICS link |
-| iCloud | **Connect iCloud**: Apple ID + an app-specific password | a *Public Calendar* link (webcal://) |
+| | How |
+|---|---|
+| Google | **Sign in with Google** (or paste the calendar's *Secret address in iCal format*) |
+| Outlook / Microsoft 365 | **Paste a link**: a *published* calendar's ICS link |
+| iCloud | **Paste a link**: a *Public Calendar* link (webcal://) |
 
-**Signing in with Google or Microsoft** does two things:
+**Signing in with Google** does two things:
 
-- **Your SMAC calendar is kept in that account**, as one hidden file in the app's own storage (Google Drive's app data folder, OneDrive's *Apps* folder). It never shows up in Google Calendar or Outlook, and SMAC can't see your other files. On the phone, open SMAC, sign in with the same account, and the same calendar is there. Devices sync on start, every 2 minutes, when you come back to the app and a few seconds after a change; each event's newer change wins, and deletions carry over. Every device keeps a full copy and works offline. With both accounts signed in, you choose which one keeps it.
-- **The account's calendars** (Personal, Work, Birthdays, shared ones) are shown next to yours, read only, every 5 minutes. Tick the ones you want and pick their colours. SMAC asks only for *read* access to calendars, so it can't change or add anything there.
+- **Your SMAC calendar is kept in your Google account**, as one hidden file in Google Drive's app data folder. It never shows up in Google Calendar, and SMAC can't see your other files. On the phone, open SMAC, sign in with the same account, and the same calendar is there. Devices sync on start, every 2 minutes, when you come back to the app and a few seconds after a change; each event's newer change wins, and deletions carry over. Every device keeps a full copy and works offline.
+- **Your Google calendars** (Personal, Work, Birthdays, shared ones) are merged into it, every 5 minutes: tick the ones you want (only the main one is on at first). Change or delete one of their events in SMAC and SMAC does the same in Google Calendar, where you may change that calendar.
 
-**iCloud** has no app storage that other apps may use, so it only shows your iCloud calendars (read only). Apple doesn't let apps sign in with your real password: make an *app-specific password* at [account.apple.com](https://account.apple.com/account/manage) → *Sign-In and Security → App-Specific Passwords* and paste it into SMAC (the form links there). It is stored on the device and only sent to Apple.
+**Links** are read only at the source. Edit or delete one of their events in SMAC and SMAC keeps your version instead (in its own calendar, so it reaches your other devices too); the original stays as it is.
 
-There is no SMAC server: every device talks to Google, Microsoft or Apple directly. Sign out removes the account's calendars from SMAC (Google's access is revoked too); your SMAC events stay on the device.
+There is no SMAC server: every device talks to Google, or downloads your links, directly. Sign out removes the account's calendars from SMAC (Google's access is revoked too); your SMAC events stay on the device.
 
 ### For the publisher: one-time setup of the sign-in apps
 
-Google and Microsoft only let a registered app sign people in. **You do this once**, for the builds you hand out; people who install SMAC just click *Sign in*. Both are free.
+Google only lets a registered app sign people in. **You do this once**, for the builds you hand out; people who install SMAC just click *Sign in*. It is free.
 
 **Google** (about 10 minutes)
 
 1. [console.cloud.google.com](https://console.cloud.google.com): create a project, e.g. "SMAC".
 2. *APIs & Services → Library*: enable **Google Drive API** and **Google Calendar API**.
-3. *Google Auth Platform → Branding*: app name "SMAC", your support email. *Audience*: **External**, then **Publish app** (in "Testing", sign-ins expire after 7 days). *Data access*: add the scopes `.../auth/drive.appdata` and `.../auth/calendar.readonly`.
+3. *Google Auth Platform → Branding*: app name "SMAC", your support email. *Audience*: **External**, then **Publish app** (in "Testing", sign-ins expire after 7 days). *Data access*: add the scopes `.../auth/drive.appdata`, `.../auth/calendar.events` and `.../auth/calendar.calendarlist.readonly`.
 4. *Clients → Create client → Desktop app*. Copy the **Client ID** and **Client secret**.
 5. GitHub → the repository → *Settings → Secrets and variables → Actions*: add `SMAC_GOOGLE_CLIENT_ID` and `SMAC_GOOGLE_CLIENT_SECRET`. The next Actions build includes them. (A desktop app's "secret" isn't secret in Google's sense: it is useless without the user's own sign-in.)
 
-Until Google verifies the app (optional, needs a privacy-policy page), users see *"Google hasn't verified this app"*: *Advanced → Go to SMAC*, and at most 100 people can sign in. Neither scope is a "restricted" one, so verification is a review form, not a paid security audit.
+Until Google verifies the app (optional, needs a privacy-policy page), users see *"Google hasn't verified this app"*: *Advanced → Go to SMAC*, and at most 100 people can sign in. None of these scopes is a "restricted" one, so verification is a review form, not a paid security audit.
 
-**Microsoft** (about 5 minutes)
+**Microsoft** sign-in (Outlook calendars and SMAC's copy in OneDrive) is in the code but switched off: registering an app needs a Microsoft Entra tenant, which a personal Microsoft account doesn't have. Outlook is connected by link until then. With a tenant, register an app for *personal and organizational accounts*, redirect `http://localhost`, public client flows on, delegated `Calendars.Read`, `Files.ReadWrite.AppFolder`, `User.Read`, `offline_access`, and set `SMAC_MICROSOFT_CLIENT_ID`.
 
-1. [entra.microsoft.com](https://entra.microsoft.com) (any Microsoft account works) → *App registrations → New registration*. Name "SMAC"; *Supported account types*: **Accounts in any organizational directory and personal Microsoft accounts**.
-2. *Authentication → Add a platform → Mobile and desktop applications*: redirect URI `http://localhost`. Set **Allow public client flows** to *Yes*.
-3. *API permissions → Add → Microsoft Graph → Delegated*: `Calendars.Read`, `Files.ReadWrite.AppFolder`, `User.Read`, `offline_access`.
-4. Copy the *Application (client) ID* into the repository secret `SMAC_MICROSOFT_CLIENT_ID`. There is no secret.
-
-Some work or school accounts only allow apps their admin has approved; personal Outlook.com and Hotmail accounts work as they are.
-
-For a local build, set the same names as environment variables before `npm run app:build`. A build without them shows "not set up in this build" and still offers *Paste a link*.
+For a local build, put Google's downloaded client JSON at `src-tauri/oauth/google.json` (git-ignored), or set the same names as environment variables before `npm run app:build`. A build without them shows "not set up in this build" and still offers *Paste a link*.
 
 ## Run it
 
@@ -127,14 +121,15 @@ src/
   components/      QuickAdd (the card), WhenPicker, RepeatField, SuggestInput, WeekView, Sidebar, Calendars
   lib/             storage (SQLite in the app, localStorage in a browser), .ics, subscriptions, dates,
                    accounts.ts (Google, Microsoft, iCloud), cloudCopy.ts (the three-way merge of SMAC's copy),
-                   gcalMap.ts (Google events -> SMAC), view.ts (day/3 days/week)
+                   gcalMap.ts (Google events <-> SMAC), editing.ts (where an edit goes: SMAC, Google, or a
+                   stand-in for a linked event), view.ts (day/3 days/week)
   App.tsx          the calendar window
   QuickWindow.tsx  the floating Ctrl+E window
 src-tauri/src/
   desktop.rs       tray, global shortcut, showing the card on the screen you're working on
   selection.rs     reads the selected text: Linux primary selection, else copy and restore the clipboard
   accounts.rs      Google and Microsoft sign-in (OAuth with PKCE, loopback redirect), tokens, the allowed
-                   API calls; iCloud CalDAV with an app-specific password
+                   API calls (iCloud CalDAV code is kept but no longer offered)
 src-tauri/gen/android/
   .../MainActivity.kt   "Add to SMAC" in the text-selection menu and Share, handed to the web UI
 ```

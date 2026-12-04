@@ -3,8 +3,12 @@
  *
  * - Signed in with Google or Microsoft, SMAC keeps its own calendar as one file in the account's hidden
  *   app storage (see cloudCopy.ts). Sign in on another device and the same SMAC calendar is there.
- *   Nothing appears in the user's Google or Outlook calendars, and SMAC never writes to them.
- * - The account's calendars (work, family, birthdays…) can be shown in SMAC, read-only, each switchable.
+ *   No "SMAC" calendar appears in the user's Google or Outlook calendars.
+ * - The account's calendars (work, family, birthdays…) join the SMAC calendar, each switchable. Google
+ *   events the user may edit are changed in Google when edited or deleted in SMAC; events of calendars
+ *   the user may only read are changed in SMAC only (see editing.ts).
+ * - SMAC currently offers sign-in for Google only; Outlook and iCloud come in by link. The Microsoft and
+ *   Apple code stays for later.
  * - Apple has no sign-in for other apps; SMAC uses the Apple ID with an app-specific password (CalDAV)
  *   and shows the iCloud calendars, read-only.
  *
@@ -14,7 +18,9 @@
 import type { CopyBackend, CopyState } from './cloudCopy';
 import { changedSince, parseCopy, syncCopy } from './cloudCopy';
 import { DAY_MS } from './dates';
-import { fromGoogle } from './gcalMap';
+// editing.ts imports this module too; pruneHidden is only called at run time, so the cycle is harmless.
+import { pruneHidden } from './editing';
+import { fromGoogle, toGoogle } from './gcalMap';
 import type { GEvent } from './gcalMap';
 import { fromIcs } from './ics';
 import type { CalendarEvent, ColorKey, EventDraft } from './model';
@@ -37,6 +43,8 @@ export interface RemoteCalendar {
   primary?: boolean;
   /** Events shown last time. */
   count?: number;
+  /** Google: the user may change events in it (owner or writer), so SMAC writes edits back. */
+  writable?: boolean;
   /** Apple: the calendar's address. */
   url?: string;
 }
@@ -236,8 +244,67 @@ async function googleCalendars(old: RemoteCalendar[]): Promise<{ email?: string;
   const theirs = items.filter((c: Json) => !(c.summary === 'SMAC' && c.description?.startsWith('Events made in SMAC')));
   return {
     email: items.find((c: Json) => c.primary)?.id,
-    calendars: theirs.map((c: Json, i: number) => merge(old, { id: c.id, name: c.summaryOverride ?? (c.primary ? 'Main calendar' : (c.summary ?? c.id)), primary: !!c.primary }, i)),
+    calendars: theirs.map((c: Json, i: number) => ({
+      ...merge(old, { id: c.id, name: c.summaryOverride ?? (c.primary ? 'Main calendar' : (c.summary ?? c.id)), primary: !!c.primary }, i),
+      writable: c.accessRole === 'owner' || c.accessRole === 'writer',
+    })),
   };
+}
+
+/** True when SMAC writes edits of this Google event back to Google (the user may change that calendar). */
+export function googleWritable(e: Pick<CalendarEvent, 'externalSource' | 'externalId'>): boolean {
+  const m = /^acct:google:(.*)$/.exec(e.externalSource ?? '');
+  if (!m || !e.externalId) return false;
+  return !!loadAccounts().accounts.google?.calendars.find((c) => c.id === m[1])?.writable;
+}
+
+const googleEventUrl = (e: Pick<CalendarEvent, 'externalSource' | 'externalId'>) =>
+  `${GCAL}/calendars/${encodeURIComponent((e.externalSource ?? '').slice('acct:google:'.length))}/events/${encodeURIComponent(e.externalId ?? '')}`;
+
+function googleWriteError(r: { status: number; json: Json }): never {
+  if (r.status === 401 || r.status === 403)
+    throw new AccountError('SMAC may not change events in Google yet. Open Calendars and sign in with Google again.', r.status);
+  if (r.status === 404 || r.status === 410) throw new AccountError('This event no longer exists in Google Calendar.', r.status);
+  throw new AccountError(`Google Calendar: ${r.json?.error?.message ?? `answered ${r.status}`}`, r.status);
+}
+
+/**
+ * Changes a Google event in Google Calendar, then here. Only the fields SMAC shows are sent, plus
+ * SMAC's kind and colour as private properties (invisible in Google).
+ */
+export async function saveGoogleEvent(existing: CalendarEvent, draft: EventDraft): Promise<CalendarEvent> {
+  const full = toGoogle({ ...existing, ...draft, id: existing.id } as CalendarEvent);
+  // Switching between all-day and timed: the other field has to be cleared explicitly in a PATCH.
+  const time = (t: { date?: string; dateTime?: string } | undefined) => (draft.allDay ? { date: t?.date, dateTime: null } : { dateTime: t?.dateTime, date: null });
+  const body = {
+    summary: full.summary,
+    location: full.location,
+    description: full.description,
+    start: time(full.start),
+    end: time(full.end),
+    extendedProperties: { private: { smacKind: draft.kind, smacColor: draft.color } },
+  };
+  const r = await api('google', 'PATCH', googleEventUrl(existing), {
+    body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json' },
+  });
+  // Gone in Google (deleted there since the last refresh): drop it here too, and say so.
+  const gone = r.status === 404 || r.status === 410 || (r.status < 300 && (r.json as GEvent)?.status === 'cancelled');
+  if (gone) {
+    await store.remove(existing.id);
+    throw new AccountError('This event was deleted in Google Calendar, so SMAC removed it too.', 410);
+  }
+  if (r.status >= 300) googleWriteError(r);
+  const back = fromGoogle(r.json as GEvent);
+  const next = back ?? draft;
+  return store.save({ ...next, id: existing.id, externalSource: existing.externalSource, externalId: existing.externalId });
+}
+
+/** Deletes a Google event in Google Calendar, then here. */
+export async function deleteGoogleEvent(existing: CalendarEvent): Promise<void> {
+  const r = await api('google', 'DELETE', googleEventUrl(existing));
+  if (r.status >= 300 && r.status !== 404 && r.status !== 410) googleWriteError(r);
+  await store.remove(existing.id);
 }
 
 async function googleEvents(c: RemoteCalendar, timeMin: Date, timeMax: Date): Promise<EventDraft[]> {
@@ -587,6 +654,7 @@ async function run({ calendars }: { calendars: boolean }): Promise<string[]> {
           const sig = signature(JSON.stringify(drafts));
           if (acc.sig[c.id] === sig) continue;
           await store.replaceSource(source, drafts);
+          await pruneHidden(source, drafts);
           acc.sig[c.id] = sig;
         }
         // Calendars that were removed in the account leave SMAC too.

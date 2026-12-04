@@ -13,7 +13,8 @@ import { COLOR_KEYS, COLORS, autoColor, newId } from '../lib/model';
 import { describeRepeat } from '../lib/repeatText';
 import { store } from '../lib/store';
 import { buildSuggestions } from '../lib/suggest';
-import { isReadOnlySource, sourceLabel } from '../lib/subscriptions';
+import { deleteEdit, editMode, saveEdit, visible } from '../lib/editing';
+import { sourceLabel } from '../lib/subscriptions';
 import { Icon } from './Icon';
 import { RepeatField } from './RepeatField';
 import { SuggestInput } from './SuggestInput';
@@ -59,13 +60,17 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
   const [repeat, setRepeat] = useState<Repeat | null>(existing ? null : parsed.repeat);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [suggestions, setSuggestions] = useState(() => buildSuggestions([]));
-  const series = existing?.seriesId ? existing : null;
-  // From Google, Outlook, iCloud or a link: shown in SMAC, changed there. Opens read-only.
-  const readOnly = isReadOnlySource(existing?.externalSource);
+  // A series SMAC made itself; one from elsewhere is edited one occurrence at a time.
+  const series = existing?.seriesId && editMode(existing) === 'own' ? existing : null;
+  // Where an edit goes: SMAC itself, Google Calendar, or (for links) SMAC's own stand-in. See editing.ts.
+  const mode = editMode(existing);
+  const elsewhere = mode !== 'own';
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
-    void store.all().then((evs) => alive && setSuggestions(buildSuggestions(evs)));
+    void store.all().then((evs) => alive && setSuggestions(buildSuggestions(visible(evs))));
     return () => {
       alive = false;
     };
@@ -205,7 +210,22 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
       externalSource: existing?.externalSource,
       seriesId: existing?.seriesId,
       repeatLabel: existing?.repeatLabel,
+      replaces: existing?.replaces,
     };
+
+    // From Google or a link: one event, saved where it belongs (Google, or a stand-in here).
+    if (existing && elsewhere) {
+      setSaving(true);
+      setSaveError(null);
+      try {
+        onSaved(await saveEdit(existing, draft));
+      } catch (e) {
+        setSaveError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
 
     // A new repeating event: every occurrence becomes an event of its own, tied by seriesId.
     if (repeat && !series) {
@@ -246,16 +266,22 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
       setConfirmDelete(true);
       return;
     }
-    if (scope === 'following' && existing.seriesId) await store.removeSeries(existing.seriesId, existing.start);
-    else await store.remove(existing.id);
-    onClose();
+    setSaveError(null);
+    try {
+      if (scope === 'following' && existing.seriesId) await store.removeSeries(existing.seriesId, existing.start);
+      else await deleteEdit(existing);
+      onClose();
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : String(e));
+      setConfirmDelete(false);
+    }
   }
 
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.preventDefault();
       onClose();
-    } else if (e.key === 'Enter' && !e.shiftKey && !readOnly) {
+    } else if (e.key === 'Enter' && !e.shiftKey && !saving) {
       const tag = (e.target as HTMLElement).tagName;
       const inNotes = (e.target as HTMLElement).dataset.notes !== undefined;
       if (tag === 'BUTTON') return;
@@ -271,7 +297,8 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
         <span className="qa-dot">
           <Icon name={kind === 'deadline' ? 'flag' : 'spark'} />
         </span>
-        <b>{readOnly ? `From ${sourceLabel(existing?.externalSource)}` : existing ? 'Edit event' : 'New event'}</b>
+        <b>{existing ? 'Edit event' : 'New event'}</b>
+        {elsewhere && <span className="lang-chip">{sourceLabel(existing?.externalSource)}</span>}
         {parsed.lang && source && <span className="lang-chip">{parsed.lang.toUpperCase()}</span>}
         <span className="spacer" />
         <button className="qa-close" onClick={onClose} aria-label="Close">
@@ -280,7 +307,6 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
         </button>
       </div>
 
-      {!readOnly && (
       <>
           <SourceInput
             ref={sourceRef}
@@ -300,9 +326,8 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             {kind === 'deadline' && <span className="deadline"><i />deadline cue</span>}
           </div>
       </>
-      )}
 
-      <fieldset className="qa-fields" disabled={readOnly}>
+      <fieldset className="qa-fields" disabled={saving}>
         <div className={`field title ${lowFields.has('title') ? 'low' : ''}`}>
           <span className="field-label">Title</span>
           <SuggestInput
@@ -374,7 +399,6 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
           )}
         </div>
 
-        {(!readOnly || location) && (
         <div className={`field ${lowFields.has('location') ? 'low' : ''}`}>
           <span className="field-label">Where</span>
           <SuggestInput
@@ -389,7 +413,6 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
           />
           {lowFields.has('location') && <span className="check">check</span>}
         </div>
-        )}
 
         <div className="field">
           <span className="field-label">Type</span>
@@ -427,7 +450,7 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
           </div>
         </div>
 
-        {readOnly ? null : series ? (
+        {elsewhere ? null : series ? (
           <div className="field">
             <span className="field-label">Repeat</span>
             <span className="repeat-summary">{series.repeatLabel ?? 'Part of a series'}</span>
@@ -444,7 +467,6 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
           />
         )}
 
-        {(!readOnly || description) && (
         <label className="field">
           <span className="field-label">Notes</span>
           <textarea
@@ -458,32 +480,29 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             }}
           />
         </label>
-        )}
       </fieldset>
+
+      {saveError && <p className="qa-error">{saveError}</p>}
+      {mode === 'google' && <p className="synced-note">Changes are saved to Google Calendar too.</p>}
+      {mode === 'local' && (
+        <p className="synced-note">
+          From {sourceLabel(existing?.externalSource)}: your changes stay in SMAC, on all your devices. {sourceLabel(existing?.externalSource)} keeps the original.
+        </p>
+      )}
+      {mode === 'own' && existing?.replaces && <p className="synced-note">Changed in SMAC; the original calendar keeps its version.</p>}
 
       <div className="qa-foot">
         <span className="hints">
-          {readOnly ? (
-            <span className="synced-note">Read-only in SMAC. To change it, edit it in {sourceLabel(existing?.externalSource)}; SMAC picks up the change by itself.</span>
-          ) : (
-            <>
-              <kbd>↵</kbd> save <kbd>Esc</kbd> close
-            </>
-          )}
+          <kbd>↵</kbd> save <kbd>Esc</kbd> close
         </span>
         <span className="spacer" />
-        {readOnly && (
-          <button className="btn btn-primary" onClick={onClose}>
-            Close
-          </button>
-        )}
-        {!readOnly && existing && !(series && confirmDelete) && (
+        {existing && !(series && confirmDelete) && (
           <button className={`btn btn-sm btn-danger ${confirmDelete ? 'confirm' : ''}`} onClick={() => void remove()}>
             <Icon name="trash" />
             {confirmDelete ? 'Really delete?' : 'Delete'}
           </button>
         )}
-        {!readOnly && series && confirmDelete && (
+        {series && confirmDelete && (
           <>
             <button className="btn btn-sm btn-danger confirm" onClick={() => void remove('one')}>
               Delete this one
@@ -493,16 +512,14 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             </button>
           </>
         )}
-        {!readOnly && series && !confirmDelete && (
+        {series && !confirmDelete && (
           <button className="btn btn-sm" onClick={() => void save('following')} title="Apply the changes to this and every later occurrence">
             Save all following
           </button>
         )}
-        {!readOnly && (
-        <button className="btn btn-primary" onClick={() => void save()}>
-          {existing ? (series ? 'Save this one' : 'Save') : repeat ? `Add ${repeatCount(repeat, start)} events` : kind === 'deadline' ? 'Add deadline' : 'Add event'}
+        <button className="btn btn-primary" disabled={saving} onClick={() => void save()}>
+          {saving ? 'Saving…' : existing ? (series ? 'Save this one' : 'Save') : repeat ? `Add ${repeatCount(repeat, start)} events` : kind === 'deadline' ? 'Add deadline' : 'Add event'}
         </button>
-        )}
       </div>
     </div>
   );

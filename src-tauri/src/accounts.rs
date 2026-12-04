@@ -68,12 +68,12 @@ impl Provider {
             Self::Microsoft => "https://login.microsoftonline.com/common/oauth2/v2.0/token",
         }
     }
-    /// What SMAC asks for. Google: its own hidden app-data folder in Drive (nothing else in Drive) and
-    /// reading calendars. Microsoft: its own app folder in OneDrive, reading calendars, the user's name.
-    /// Neither lets SMAC change anything in the user's calendars.
+    /// What SMAC asks for. Google: its own hidden app-data folder in Drive (nothing else in Drive), the
+    /// list of the user's calendars, and their events, to show them and to save the user's edits back.
+    /// Microsoft: its own app folder in OneDrive, reading calendars, the user's name.
     fn scopes(self) -> &'static str {
         match self {
-            Self::Google => "https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/calendar.readonly",
+            Self::Google => "https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly",
             Self::Microsoft => "offline_access User.Read Calendars.Read Files.ReadWrite.AppFolder",
         }
     }

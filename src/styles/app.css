@@ -717,6 +717,8 @@ body.floating #root { display: block; height: auto; }
 .cal-help button:hover, .cal-help button.on { text-decoration: underline; }
 .cal-steps { margin: 0; padding: 10px 14px 10px 32px; border-radius: var(--radius); background: var(--surface-2); font-size: 13px; line-height: 1.6; }
 .synced-note { font-size: 12px; color: var(--muted); }
+.qa > .synced-note, .qa-error { margin: 0; padding: 0 16px 10px; font-size: 12px; }
+.qa-error { color: var(--danger, #c2415d); }
 
 /* Phones on their side: little height, so the strip is one slim line. */
 @media (max-height: 520px) and (max-width: 1000px) {
@@ -751,6 +753,7 @@ body.floating #root { display: block; height: auto; }
 .conn-home { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--radius); background: var(--surface-2); }
 .conn-home .conn-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--border); }
 .conn-home.on .conn-dot { background: #23865a; box-shadow: 0 0 0 3px color-mix(in srgb, #23865a 22%, transparent); }
+.conn-home.on.bad .conn-dot { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 22%, transparent); }
 .conn-home > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .conn-home b { font-size: 14px; }
 .conn-home small { font-size: 12.5px; line-height: 1.45; color: var(--muted); }

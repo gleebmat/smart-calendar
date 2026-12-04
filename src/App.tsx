@@ -12,6 +12,7 @@ import type { CalendarEvent } from './lib/model';
 import { isTauri, QUICK_ADD_KEYS } from './lib/platform';
 import { onEventsChanged, store } from './lib/store';
 import { startAccountSync } from './lib/accounts';
+import { visible } from './lib/editing';
 import { loadSubscriptions, SYNC_EVERY_MS, syncAll } from './lib/subscriptions';
 import { applyTheme, initialTheme } from './lib/theme';
 import type { Theme } from './lib/theme';
@@ -74,7 +75,8 @@ export function CalendarApp() {
     });
   }, []);
 
-  const load = useCallback(async () => setEvents(await store.all()), []);
+  // Edited link events show as SMAC's stand-ins; deleted ones not at all (editing.ts).
+  const load = useCallback(async () => setEvents(visible(await store.all())), []);
   useEffect(() => {
     void load();
     return onEventsChanged(() => void load());

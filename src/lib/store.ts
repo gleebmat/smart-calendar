@@ -126,6 +126,8 @@ type Row = {
   external_source: string | null;
   series_id: string | null;
   repeat_label: string | null;
+  replaces: string | null;
+  hidden: number | null;
 };
 
 const SCHEMA = `CREATE TABLE IF NOT EXISTS events (
@@ -148,7 +150,12 @@ CREATE INDEX IF NOT EXISTS events_start ON events(start);
 CREATE UNIQUE INDEX IF NOT EXISTS events_external ON events(external_source, external_id);`;
 
 /** Columns added after the first release; adding one that exists fails harmlessly. */
-const MIGRATIONS = ['ALTER TABLE events ADD COLUMN series_id TEXT', 'ALTER TABLE events ADD COLUMN repeat_label TEXT'];
+const MIGRATIONS = [
+  'ALTER TABLE events ADD COLUMN series_id TEXT',
+  'ALTER TABLE events ADD COLUMN repeat_label TEXT',
+  'ALTER TABLE events ADD COLUMN replaces TEXT',
+  'ALTER TABLE events ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0',
+];
 
 const fromRow = (r: Row): CalendarEvent => ({
   id: r.id,
@@ -167,6 +174,8 @@ const fromRow = (r: Row): CalendarEvent => ({
   externalSource: r.external_source ?? undefined,
   seriesId: r.series_id ?? undefined,
   repeatLabel: r.repeat_label ?? undefined,
+  replaces: r.replaces ?? undefined,
+  hidden: r.hidden ? true : undefined,
 });
 
 /**
@@ -177,13 +186,14 @@ const fromRow = (r: Row): CalendarEvent => ({
  * writes never interleave.
  */
 const COLUMNS = `id, title, start, end, all_day, kind, location, description, color, source,
-  created_at, updated_at, external_id, external_source, series_id, repeat_label`;
-const ROWS_PER_STATEMENT = 50; // 16 values a row, far below SQLite's limit on bound values
+  created_at, updated_at, external_id, external_source, series_id, repeat_label, replaces, hidden`;
+const PER_ROW = 18;
+const ROWS_PER_STATEMENT = 50; // 18 values a row, far below SQLite's limit on bound values
 
 const values = (ev: CalendarEvent) => [
   ev.id, ev.title, ev.start, ev.end, ev.allDay ? 1 : 0, ev.kind, ev.location, ev.description, ev.color,
   ev.source, ev.createdAt, ev.updatedAt, ev.externalId ?? null, ev.externalSource ?? null, ev.seriesId ?? null,
-  ev.repeatLabel ?? null,
+  ev.repeatLabel ?? null, ev.replaces ?? null, ev.hidden ? 1 : 0,
 ];
 const marks = (n: number) => Array.from({ length: n }, (_, k) => `$${k + 1}`).join(', ');
 
@@ -197,7 +207,6 @@ class SqliteStore implements EventStore {
       for (const stmt of SCHEMA.split(';').map((s) => s.trim()).filter(Boolean)) await db.execute(stmt);
       for (const stmt of MIGRATIONS) await db.execute(stmt).catch(() => undefined);
       await db.execute('CREATE INDEX IF NOT EXISTS events_series ON events(series_id)');
-      await db.execute('CREATE INDEX IF NOT EXISTS events_external ON events(external_source)');
       return db;
     })();
   }
@@ -219,7 +228,7 @@ class SqliteStore implements EventStore {
     let changed = 0;
     for (let i = 0; i < evs.length; i += ROWS_PER_STATEMENT) {
       const chunk = evs.slice(i, i + ROWS_PER_STATEMENT);
-      const rows = chunk.map((_, r) => `(${Array.from({ length: 16 }, (_, c) => `$${r * 16 + c + 1}`).join(', ')})`).join(', ');
+      const rows = chunk.map((_, r) => `(${Array.from({ length: PER_ROW }, (_, c) => `$${r * PER_ROW + c + 1}`).join(', ')})`).join(', ');
       const res = await db.execute(`${verb} INTO events (${COLUMNS}) VALUES ${rows}`, chunk.flatMap(values));
       changed += res.rowsAffected;
     }
