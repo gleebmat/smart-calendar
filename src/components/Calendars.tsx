@@ -140,28 +140,25 @@ export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: 
                     {acc.lastError ?? `${acc.email ?? 'Connected'} · ${acc.lastSync ? `updated ${relativePast(new Date(acc.lastSync))}` : 'syncing…'}`}
                   </small>
                 </div>
-                <span className="chip">{accounts.holder === p ? 'keeps SMAC · shows calendars' : 'shows calendars'}</span>
+                <span className="chip">{accounts.holder === p ? 'keeps SMAC · adds its events' : 'adds its events'}</span>
                 <button className="btn btn-sm" disabled={!!busy} onClick={() => void act(`out-${p}`, () => disconnect(p), `Disconnected ${meta.title}`)}>
                   Sign out
                 </button>
               </div>
               {acc.calendars.length > 0 && (
                 <div className="cal-list">
+                  <small className="g-pick">Add to your SMAC calendar:</small>
                   {acc.calendars.map((c) => (
-                    <div key={c.id} className={`cal-row g-cal ${c.on ? '' : 'off'}`} style={{ ['--c' as string]: COLORS[c.color] }}>
-                      <span className="bar" />
-                      <label className="g-toggle">
-                        <input type="checkbox" checked={c.on} onChange={(e) => updateRemoteCalendar(p, c.id, { on: e.target.checked })} />
-                        <span className="cal-name-text">{c.name}</span>
-                        {c.primary && <small>main</small>}
-                        {c.on && c.count !== undefined && <small>{c.count}</small>}
-                      </label>
-                      <Swatches value={c.color} onPick={(k) => updateRemoteCalendar(p, c.id, { color: k })} />
-                    </div>
+                    <label key={c.id} className={`g-toggle g-pick-row ${c.on ? '' : 'off'}`}>
+                      <input type="checkbox" checked={c.on} onChange={(e) => updateRemoteCalendar(p, c.id, { on: e.target.checked })} />
+                      <span className="cal-name-text">{c.name}</span>
+                      {c.primary && c.name !== 'Main calendar' && <small>main</small>}
+                      {c.on && c.count !== undefined && <small>{c.count} events</small>}
+                    </label>
                   ))}
                 </div>
               )}
-              <p className="g-note">Shown read-only: change these events in {meta.title}. SMAC never writes to them.</p>
+              <p className="g-note">Their events show in your SMAC calendar, read-only: change them in {meta.title}. SMAC never writes to them.</p>
             </section>
           );
         })}

@@ -6,7 +6,7 @@ import {
 import type { Provider } from '../lib/accounts';
 import { loadAccounts, PROVIDER_NAMES } from '../lib/accounts';
 import type { CalendarEvent } from '../lib/model';
-import { colorOf, COLORS } from '../lib/model';
+import { colorOf } from '../lib/model';
 import { loadSubscriptions } from '../lib/subscriptions';
 import { Icon } from './Icon';
 
@@ -116,38 +116,38 @@ function Connected({ onCalendars }: { onCalendars: () => void }) {
     };
   }, []);
 
+  // One calendar: SMAC. Accounts and links only feed events into it, so they are listed under it.
   const holder = accounts.holder;
-  const rows: { key: string; name: string; note: string; color: string; bad?: boolean }[] = [];
+  const parts: { key: string; text: string; bad: boolean }[] = [];
   for (const p of Object.keys(accounts.accounts) as Provider[]) {
     const acc = accounts.accounts[p]!;
-    for (const c of acc.calendars.filter((x) => x.on)) {
-      rows.push({ key: `${p}:${c.id}`, name: c.name, note: PROVIDER_NAMES[p], color: COLORS[c.color], bad: !!acc.lastError });
-    }
+    const on = acc.calendars.filter((x) => x.on);
+    const what = on.length === 1 ? on[0].name : `${on.length} calendars`;
+    parts.push({ key: p, text: `${PROVIDER_NAMES[p]}${on.length ? ` · ${what}` : ''}`, bad: !!acc.lastError });
   }
-  for (const s of subs) rows.push({ key: s.id, name: s.name, note: 'link', color: COLORS[s.color], bad: !!s.lastError });
+  for (const s of subs) parts.push({ key: s.id, text: s.name, bad: !!s.lastError });
+  const bad = !!accounts.copy.lastError || parts.some((x) => x.bad);
 
   return (
     <section className="connected">
-      <div className="side-title">Calendars</div>
+      <div className="side-title">Calendar</div>
       <button className="conn-line" onClick={onCalendars} title="Calendars and accounts">
-        <span className={`conn-state ${holder ? (accounts.copy.lastError ? 'bad' : 'ok') : ''}`} />
+        <span className={`conn-state ${bad ? 'bad' : holder ? 'ok' : ''}`} />
         <span className="text">
           <b>SMAC</b>
           <small>{holder ? (accounts.copy.lastError ? 'sync problem, tap to see' : `synced via ${PROVIDER_NAMES[holder]}`) : 'this device only'}</small>
+          {parts.map((x) => (
+            <small key={x.key} className={`conn-part ${x.bad ? 'bad' : ''}`}>
+              {x.bad ? `${x.text}: problem, tap to see` : `+ ${x.text}`}
+            </small>
+          ))}
         </span>
       </button>
-      {rows.map((r) => (
-        <button key={r.key} className="conn-line" onClick={onCalendars} style={{ ['--c' as string]: r.color }}>
-          <span className={`conn-state cal ${r.bad ? 'bad' : ''}`} />
-          <span className="text">
-            <b>{r.name}</b>
-            <small>{r.bad ? 'sync problem, tap to see' : r.note}</small>
-          </span>
+      {!parts.length && (
+        <button className="link-btn conn-add" onClick={onCalendars}>
+          + Connect Google, Outlook or iCloud
         </button>
-      ))}
-      <button className="link-btn conn-add" onClick={onCalendars}>
-        + Connect Google, Outlook or iCloud
-      </button>
+      )}
     </section>
   );
 }

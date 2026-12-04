@@ -60,6 +60,8 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
   const [pickerOpen, setPickerOpen] = useState(false);
   const [suggestions, setSuggestions] = useState(() => buildSuggestions([]));
   const series = existing?.seriesId ? existing : null;
+  // From Google, Outlook, iCloud or a link: shown in SMAC, changed there. Opens read-only.
+  const readOnly = isReadOnlySource(existing?.externalSource);
 
   useEffect(() => {
     let alive = true;
@@ -253,7 +255,7 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
     if (e.key === 'Escape') {
       e.preventDefault();
       onClose();
-    } else if (e.key === 'Enter' && !e.shiftKey) {
+    } else if (e.key === 'Enter' && !e.shiftKey && !readOnly) {
       const tag = (e.target as HTMLElement).tagName;
       const inNotes = (e.target as HTMLElement).dataset.notes !== undefined;
       if (tag === 'BUTTON') return;
@@ -269,7 +271,7 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
         <span className="qa-dot">
           <Icon name={kind === 'deadline' ? 'flag' : 'spark'} />
         </span>
-        <b>{existing ? 'Edit event' : 'New event'}</b>
+        <b>{readOnly ? `From ${sourceLabel(existing?.externalSource)}` : existing ? 'Edit event' : 'New event'}</b>
         {parsed.lang && source && <span className="lang-chip">{parsed.lang.toUpperCase()}</span>}
         <span className="spacer" />
         <button className="qa-close" onClick={onClose} aria-label="Close">
@@ -278,6 +280,7 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
         </button>
       </div>
 
+      {!readOnly && (
       <>
           <SourceInput
             ref={sourceRef}
@@ -297,8 +300,9 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             {kind === 'deadline' && <span className="deadline"><i />deadline cue</span>}
           </div>
       </>
+      )}
 
-      <div className="qa-fields">
+      <fieldset className="qa-fields" disabled={readOnly}>
         <div className={`field title ${lowFields.has('title') ? 'low' : ''}`}>
           <span className="field-label">Title</span>
           <SuggestInput
@@ -370,6 +374,7 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
           )}
         </div>
 
+        {(!readOnly || location) && (
         <div className={`field ${lowFields.has('location') ? 'low' : ''}`}>
           <span className="field-label">Where</span>
           <SuggestInput
@@ -384,6 +389,7 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
           />
           {lowFields.has('location') && <span className="check">check</span>}
         </div>
+        )}
 
         <div className="field">
           <span className="field-label">Type</span>
@@ -421,7 +427,7 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
           </div>
         </div>
 
-        {series ? (
+        {readOnly ? null : series ? (
           <div className="field">
             <span className="field-label">Repeat</span>
             <span className="repeat-summary">{series.repeatLabel ?? 'Part of a series'}</span>
@@ -438,6 +444,7 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
           />
         )}
 
+        {(!readOnly || description) && (
         <label className="field">
           <span className="field-label">Notes</span>
           <textarea
@@ -451,12 +458,13 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             }}
           />
         </label>
-      </div>
+        )}
+      </fieldset>
 
       <div className="qa-foot">
         <span className="hints">
-          {isReadOnlySource(existing?.externalSource) ? (
-            <span className="synced-note">Synced from {sourceLabel(existing?.externalSource)}: edit it there, changes here are replaced at the next sync.</span>
+          {readOnly ? (
+            <span className="synced-note">Read-only in SMAC. To change it, edit it in {sourceLabel(existing?.externalSource)}; SMAC picks up the change by itself.</span>
           ) : (
             <>
               <kbd>↵</kbd> save <kbd>Esc</kbd> close
@@ -464,13 +472,18 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
           )}
         </span>
         <span className="spacer" />
-        {existing && !(series && confirmDelete) && (
+        {readOnly && (
+          <button className="btn btn-primary" onClick={onClose}>
+            Close
+          </button>
+        )}
+        {!readOnly && existing && !(series && confirmDelete) && (
           <button className={`btn btn-sm btn-danger ${confirmDelete ? 'confirm' : ''}`} onClick={() => void remove()}>
             <Icon name="trash" />
             {confirmDelete ? 'Really delete?' : 'Delete'}
           </button>
         )}
-        {series && confirmDelete && (
+        {!readOnly && series && confirmDelete && (
           <>
             <button className="btn btn-sm btn-danger confirm" onClick={() => void remove('one')}>
               Delete this one
@@ -480,14 +493,16 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             </button>
           </>
         )}
-        {series && !confirmDelete && (
+        {!readOnly && series && !confirmDelete && (
           <button className="btn btn-sm" onClick={() => void save('following')} title="Apply the changes to this and every later occurrence">
             Save all following
           </button>
         )}
+        {!readOnly && (
         <button className="btn btn-primary" onClick={() => void save()}>
           {existing ? (series ? 'Save this one' : 'Save') : repeat ? `Add ${repeatCount(repeat, start)} events` : kind === 'deadline' ? 'Add deadline' : 'Add event'}
         </button>
+        )}
       </div>
     </div>
   );

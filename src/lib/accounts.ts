@@ -236,7 +236,7 @@ async function googleCalendars(old: RemoteCalendar[]): Promise<{ email?: string;
   const theirs = items.filter((c: Json) => !(c.summary === 'SMAC' && c.description?.startsWith('Events made in SMAC')));
   return {
     email: items.find((c: Json) => c.primary)?.id,
-    calendars: theirs.map((c: Json, i: number) => merge(old, { id: c.id, name: c.summaryOverride ?? c.summary ?? c.id, primary: !!c.primary }, i)),
+    calendars: theirs.map((c: Json, i: number) => merge(old, { id: c.id, name: c.summaryOverride ?? (c.primary ? 'Main calendar' : (c.summary ?? c.id)), primary: !!c.primary }, i)),
   };
 }
 
@@ -248,7 +248,7 @@ async function googleEvents(c: RemoteCalendar, timeMin: Date, timeMax: Date): Pr
     timeMax: timeMax.toISOString(),
     maxResults: '2500',
   });
-  return (items as GEvent[]).map((g) => fromGoogle(g, c.color)).filter((d): d is EventDraft => !!d);
+  return (items as GEvent[]).map((g) => fromGoogle(g)).filter((d): d is EventDraft => !!d);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -304,7 +304,7 @@ async function microsoftCalendars(old: RemoteCalendar[]): Promise<{ email?: stri
 }
 
 /** An Outlook event (times asked for in UTC) as a SMAC draft. Exported for tests. */
-export function fromOutlook(e: Json, color: ColorKey): EventDraft | null {
+export function fromOutlook(e: Json, color?: ColorKey): EventDraft | null {
   if (e.isCancelled || !e.start?.dateTime || !e.end?.dateTime) return null;
   const title = (e.subject ?? '').trim() || '(no title)';
   let start: Date;
@@ -348,7 +348,7 @@ async function microsoftEvents(c: RemoteCalendar, timeMin: Date, timeMax: Date):
     },
     { Prefer: 'outlook.timezone="UTC"' },
   );
-  return items.map((e) => fromOutlook(e, c.color)).filter((d): d is EventDraft => !!d);
+  return items.map((e) => fromOutlook(e)).filter((d): d is EventDraft => !!d);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -421,7 +421,7 @@ async function appleEvents(c: RemoteCalendar, timeMin: Date, timeMax: Date): Pro
   const out: EventDraft[] = [];
   for (const data of all(doc, 'calendar-data')) {
     try {
-      out.push(...fromIcs(data.textContent ?? '').map((d) => ({ ...d, color: c.color })));
+      out.push(...fromIcs(data.textContent ?? ''));
     } catch {
       // one unreadable event does not hide the calendar
     }
@@ -496,7 +496,8 @@ export function updateRemoteCalendar(p: Provider, id: string, patch: Partial<Pic
     const acc = s.accounts[p];
     if (!acc) return;
     acc.calendars = acc.calendars.map((c) => (c.id === id ? { ...c, ...patch } : c));
-    delete acc.sig[id]; // fetch again with the new setting
+    // Switched on: fetch it. Switched off: the next sync takes its events out (it isn't marked "off" yet).
+    if (patch.on) delete acc.sig[id];
   });
   void syncAccounts({ calendars: true });
 }
@@ -515,25 +516,38 @@ const device = {
 
 const copyBackend = (p: CopyProvider) => (p === 'google' ? googleCopy : microsoftCopy);
 
-let running: Promise<string[]> | null = null;
-let again: { calendars: boolean } | null = null;
+let current: Promise<string[]> | null = null;
+let queued: { calendars: boolean; promise: Promise<string[]> } | null = null;
 
-/** One sync at a time; a request during a sync runs once more right after it. Returns the errors. */
+/**
+ * One sync at a time. A request during a sync is answered by one more sync right after it (requests
+ * meanwhile share it), so what the caller changed before asking is always in the run it waits for.
+ * Returns the errors.
+ */
 export function syncAccounts(opts: { calendars: boolean }): Promise<string[]> {
   if (!isTauri) return Promise.resolve([]);
-  if (running) {
-    again = { calendars: (again?.calendars ?? false) || opts.calendars };
-    return running;
+  if (!current) return start(opts);
+  if (queued) {
+    queued.calendars ||= opts.calendars;
+    return queued.promise;
   }
-  running = run(opts).finally(() => {
-    running = null;
-    if (again) {
-      const next = again;
-      again = null;
-      void syncAccounts(next);
-    }
+  const q = { calendars: opts.calendars, promise: Promise.resolve<string[]>([]) };
+  q.promise = current
+    .catch(() => [])
+    .then(() => {
+      queued = null;
+      return start({ calendars: q.calendars });
+    });
+  queued = q;
+  return q.promise;
+}
+
+function start(opts: { calendars: boolean }): Promise<string[]> {
+  const p: Promise<string[]> = run(opts).finally(() => {
+    if (current === p) current = null;
   });
-  return running;
+  current = p;
+  return p;
 }
 
 async function run({ calendars }: { calendars: boolean }): Promise<string[]> {
@@ -559,14 +573,15 @@ async function run({ calendars }: { calendars: boolean }): Promise<string[]> {
         for (const c of acc.calendars) {
           const source = accountSource(p, c.id);
           if (!c.on) {
-            if (acc.sig[c.id]) {
+            // "off" marks a calendar whose events are already out of SMAC.
+            if (acc.sig[c.id] !== OFF) {
               await store.replaceSource(source, []);
-              delete acc.sig[c.id];
+              acc.sig[c.id] = OFF;
             }
             continue;
           }
           const drafts = (p === 'google' ? await googleEvents(c, timeMin, timeMax) : p === 'microsoft' ? await microsoftEvents(c, timeMin, timeMax) : await appleEvents(c, timeMin, timeMax)).map(
-            (d) => ({ ...d, color: c.color, externalSource: source }),
+            (d) => ({ ...d, externalSource: source }),
           );
           c.count = drafts.length;
           const sig = signature(JSON.stringify(drafts));
@@ -607,6 +622,7 @@ async function run({ calendars }: { calendars: boolean }): Promise<string[]> {
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const OFF = 'off';
 
 function signature(s: string): string {
   let h = 2166136261;
@@ -663,5 +679,7 @@ export function accountCalendarName(source: string): string | null {
   const m = /^acct:(google|microsoft|apple):(.*)$/.exec(source);
   if (!m) return null;
   const p = m[1] as Provider;
-  return loadAccounts().accounts[p]?.calendars.find((c) => c.id === m[2])?.name ?? PROVIDER_NAMES[p];
+  const app = p === 'google' ? 'Google Calendar' : p === 'microsoft' ? 'Outlook' : 'iCloud';
+  const cal = loadAccounts().accounts[p]?.calendars.find((c) => c.id === m[2]);
+  return cal && !cal.primary ? `${app} · ${cal.name}` : app;
 }
