@@ -4,7 +4,7 @@
  * right away; the panel stays open until the When field is left.
  */
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { addDays, addMinutes, formatWeekday, sameDay, startOfDay } from '../lib/dates';
+import { addDays, addMinutes, defaultStart, formatWeekday, sameDay, startOfDay } from '../lib/dates';
 import { MonthGrid } from './MonthGrid';
 
 interface Props {
@@ -101,13 +101,11 @@ export function WhenPicker({ start, end, allDay, deadline, now, onChange }: Prop
         )}
       </div>
       <div className="picker-keys" aria-hidden="true">
-        <kbd>↑</kbd>
-        <kbd>↓</kbd> {allDay ? '±1 day' : '±15 min'}
+        <kbd>↑</kbd> earlier <kbd>↓</kbd> later {allDay ? '(a day)' : '(15 min)'}
         {!allDay && !deadline && (
           <>
             {' · '}
-            <kbd>Shift</kbd> <kbd>↑</kbd>
-            <kbd>↓</kbd> end
+            <kbd>Shift</kbd> end
           </>
         )}
         {' · '}
@@ -221,17 +219,4 @@ function TimeColumn({ label, values, value, onPick }: { label: string; values: n
       </div>
     </div>
   );
-}
-
-/** The next full hour, or 9:00 tomorrow late in the evening. */
-function defaultStart(now: Date): Date {
-  const d = new Date(now);
-  d.setMinutes(0, 0, 0);
-  d.setHours(d.getHours() + 1);
-  if (d.getHours() >= 21 || d.getHours() < 7) {
-    const t = addDays(startOfDay(now), d.getHours() < 7 && sameDay(d, now) ? 0 : 1);
-    t.setHours(9);
-    return t;
-  }
-  return d;
 }

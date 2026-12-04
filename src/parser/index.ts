@@ -15,6 +15,13 @@ import type { Confidence, EventKind, LanguagePack, ParsedEvent, Repeat, Span } f
 
 export type { Confidence, EventKind, LanguagePack, ParsedEvent, Repeat, Span, SpanRole } from './types';
 export { occurrences } from './repeat';
+import { hasLines, parseByLines } from './lines';
+export { hasLines };
+
+/** Reads text typed line by line with Shift+Enter: title, when, where, notes (see lines.ts). */
+export function parseLines(input: string, options: ParseOptions = {}): ParsedEvent {
+  return parseByLines(input, parseEvent, options);
+}
 
 /** Languages shipped with the app. Order is only a tie-breaker; the text decides. */
 export const LANGUAGE_PACKS: LanguagePack[] = [en, de];
@@ -670,8 +677,12 @@ function detectLanguage(text: string, packs: LanguagePack[], hits: Hit[]): Langu
 
 const ROOM =
   /(?<![\p{L}\d])(?:room|rm\.|raum|hörsaal|seminarraum|lecture hall|building|gebäude|geb\.|lokale)\s*(?:[A-Z]{1,2}[.-]?)?\d[\w./-]*(?<![./-])/giu;
+// With or without https:// ("zoom.us/j/123" in a chat message).
 const MEETING_URL =
-  /https?:\/\/\S*(?:zoom\.us|teams\.microsoft\.com|teams\.live\.com|meet\.google\.com|webex\.com|whereby\.com|meet\.jit\.si)\S*/gi;
+  /(?<![\w@./-])(?:https?:\/\/\S*|(?:[\w-]+\.)*)(?:zoom\.us|teams\.microsoft\.com|teams\.live\.com|meet\.google\.com|webex\.com|whereby\.com|meet\.jit\.si)(?:\/\S*)?/gi;
+/** Words that make a bare name a venue: "Sportplatz Nord", "FitX Gym", "Hotel Adlon". */
+const VENUE =
+  /(?:platz|halle|saal|stadion|arena|park|bahnhof|kirche|schule|mensa|büro|zentrum|center|centre|bibliothek|library|campus|café|cafe|bar|restaurant|hotel|gym|studio|club|klinik|clinic|praxis)(?![\p{L}])|(?<![\p{L}])(?:café|cafe|bar|restaurant|hotel|gym|studio|club|klinik|clinic|praxis|stadion|park|kino|cinema|theater|theatre|museum)(?![\p{L}])/iu;
 /** "Lecture Hall A", "Hörsaal B": a hall named by one capital letter (case matters, so no /i). */
 const HALL = /(?<![\p{L}\d])(?:[Ll]ecture [Hh]all|[Hh]örsaal|Hall|Saal|Aula)[ ]+[A-Z](?![\p{L}\d])/gu;
 const PLACE_TAIL = /(?:[ ]+(?:of|de|du|am|an|der|des|von|und|the|&))+$/u;
@@ -761,7 +772,10 @@ function findPlaceAfterWhen(text: string, lines: Line[], used: Hit[], packs: Lan
   const firstOnLine = used.find((h) => h.start >= line.start) ?? last;
   const titleBefore = /\p{L}{2}/u.test(text.slice(line.start, firstOnLine.start));
   const after = text.slice(last.end, line.end);
-  const m = /^\s*[,·|]\s*(.+?)\s*$/u.exec(after);
+  // After a comma or a dot ("19:30–21:30, Gemeindesaal"), or just a space when it names a venue
+  // ("18-20 Uhr Sportplatz Nord"); a bare capitalised word could as well be part of the title.
+  const bare = /^[ ]+(\p{Lu}.*?)\s*$/u.exec(after);
+  const m = /^\s*[,·|]\s*(.+?)\s*$/u.exec(after) ?? (bare && VENUE.test(bare[1]) ? bare : null);
   if (m && titleBefore && ok(m[1])) {
     const valueEnd = last.end + after.trimEnd().length;
     return { value: m[1], cut: [last.end, valueEnd], confidence: 'low' };

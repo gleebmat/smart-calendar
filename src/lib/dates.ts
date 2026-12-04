@@ -108,8 +108,10 @@ export function relativeDay(day: Date, now = new Date()): string {
 }
 
 /**
- * Arrow keys in the When field: ↑/↓ move the event by 15 minutes (a day when it is all day), Shift with
- * ↑/↓ moves only the end, PageUp/PageDown move it by a day. Null for other keys.
+ * Arrow keys in the When field. They follow the wheels and the month on screen, where earlier is above:
+ * ↑ earlier, ↓ later, by 15 minutes (a day when it is all day), landing on the quarter hour (14:37 ↓
+ * 14:45). Shift with ↑/↓ moves only the end; PageUp/PageDown move the event a day earlier/later.
+ * Null for other keys.
  */
 export function nudgeWhen(
   key: string,
@@ -119,13 +121,35 @@ export function nudgeWhen(
   allDay: boolean,
   deadline: boolean,
 ): { start: Date; end: Date } | null {
-  const dir = key === 'ArrowUp' || key === 'PageUp' ? 1 : key === 'ArrowDown' || key === 'PageDown' ? -1 : 0;
+  const dir = key === 'ArrowUp' || key === 'PageUp' ? -1 : key === 'ArrowDown' || key === 'PageDown' ? 1 : 0;
   if (!dir) return null;
   if (key.startsWith('Page') || allDay) return { start: addDays(start, dir), end: addDays(end, dir) };
   if (shift && !deadline) {
-    const ne = addMinutes(end, dir * 15);
+    const ne = quarterStep(end, dir);
     return ne > start ? { start, end: ne } : { start, end };
   }
-  const ns = addMinutes(start, dir * 15);
-  return { start: ns, end: deadline ? ns : addMinutes(end, dir * 15) };
+  const ns = quarterStep(start, dir);
+  return { start: ns, end: deadline ? ns : new Date(end.getTime() + (ns.getTime() - start.getTime())) };
+}
+
+/** The next quarter hour in `dir` (−1 earlier, 1 later): 14:00 → 14:15, 14:37 → 14:45 or 14:30. */
+function quarterStep(d: Date, dir: number): Date {
+  const q = 15 * 60_000;
+  const t = d.getTime() - d.getTimezoneOffset() * 60_000; // local clock, so quarters stay :00/:15/:30/:45
+  const onGrid = t % q === 0;
+  const next = dir > 0 ? Math.floor(t / q) * q + q : onGrid ? t - q : Math.floor(t / q) * q;
+  return new Date(d.getTime() + (next - t));
+}
+
+/** The next full hour, or 9:00 tomorrow late in the evening. */
+export function defaultStart(now: Date): Date {
+  const d = new Date(now);
+  d.setMinutes(0, 0, 0);
+  d.setHours(d.getHours() + 1);
+  if (d.getHours() >= 21 || d.getHours() < 7) {
+    const t = addDays(startOfDay(now), d.getHours() < 7 && sameDay(d, now) ? 0 : 1);
+    t.setHours(9);
+    return t;
+  }
+  return d;
 }

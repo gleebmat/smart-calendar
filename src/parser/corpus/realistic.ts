@@ -136,6 +136,49 @@ der Elternabend findet am Mittwoch, 16.12., von 19:00 bis 20:30 Uhr in der Aula 
   de('Die Hausarbeit muss bis spätestens 31.01.2027 eingereicht werden.', 'Die Hausarbeit muss eingereicht werden', '2027-01-31 00:00', { allDay: true, kind: 'deadline' }),
   de('morgen früh 7 Uhr Joggen', 'Joggen', '2026-12-04 07:00', { end: '2026-12-04 08:00' }),
   de('Probe: Do 10.12. 19:30–21:30, Gemeindesaal', 'Probe', '2026-12-10 19:30', { end: '2026-12-10 21:30', location: 'Gemeindesaal' }),
+
+  // ---------------------------------------------------------------- added 2026-12-04: chats, bookings, shorthand
+  e('lunch tmrw 12:30 at Mensa?', 'Lunch', '2026-12-04 12:30', { end: '2026-12-04 13:30', location: 'Mensa' }),
+  e('Call with Anna next Tuesday 4-5pm', 'Call with Anna', '2026-12-08 16:00', { end: '2026-12-08 17:00' }),
+  e('Haircut Sat 10am', 'Haircut', '2026-12-05 10:00', { end: '2026-12-05 11:00' }),
+  e('Project presentation on 15 Dec, 9:00-10:30, Room B204', 'Project presentation', '2026-12-15 09:00', { end: '2026-12-15 10:30', location: 'Room B204' }),
+  e('Submit the lab report by Friday 23:59', 'Submit the lab report', '2026-12-04 23:59', { kind: 'deadline' }),
+  e('Flight LH 1234 departs 7 Jan 2027 06:40', 'Flight LH 1234 departs', '2027-01-07 06:40', { end: '2027-01-07 07:40' }),
+  e(
+    `Your table is booked!
+Restaurant Nordlys
+Saturday, 12 December 2026 at 19:30
+Party of 4`,
+    'Your table is booked',
+    '2026-12-12 19:30',
+    { end: '2026-12-12 20:30' },
+  ),
+  e("Movie night 🍿 friday 8pm @ Tom's place", 'Movie night', '2026-12-04 20:00', { end: '2026-12-04 21:00', location: "Tom's place" }),
+  e('Christmas holidays 21.12.–3.1.', 'Christmas holidays', '2026-12-21 00:00', { end: '2027-01-03 00:00', allDay: true }),
+  e('reminder: pay rent on the 1st', 'Pay rent', '2027-01-01 00:00', { allDay: true }),
+  e('Team offsite Jan 14-15, Copenhagen', 'Team offsite', '2027-01-14 00:00', { end: '2027-01-15 00:00', allDay: true, location: 'Copenhagen' }),
+  e('1:1 with manager tomorrow 3pm, zoom.us/j/9988776655', '1:1 with manager', '2026-12-04 15:00', { end: '2026-12-04 16:00', location: 'zoom.us/j/9988776655' }),
+
+  e('Workout fri 18:00 FitX Gym', 'Workout', '2026-12-04 18:00', { end: '2026-12-04 19:00', location: 'FitX Gym' }),
+  // A capitalised word after the time is not a place unless it names one.
+  e('Call mom tomorrow 5pm Important', 'Call mom Important', '2026-12-04 17:00', { end: '2026-12-04 18:00' }),
+  e('Weekly sync Mon 9:00 meet.google.com/abc-defg-hij', 'Weekly sync', '2026-12-07 09:00', { end: '2026-12-07 10:00', location: 'meet.google.com/abc-defg-hij' }),
+  de('Abgabe morgen 12 Uhr Bericht', 'Abgabe Bericht', '2026-12-04 12:00', { kind: 'deadline' }),
+  de('Kino Sa 20 Uhr Cinema Paris', 'Kino', '2026-12-05 20:00', { end: '2026-12-05 21:00', location: 'Cinema Paris' }),
+  de('Treffen mit Lisa am Samstag um 14 Uhr im Park', 'Treffen mit Lisa', '2026-12-05 14:00', { end: '2026-12-05 15:00', location: 'Park' }),
+  de('Abgabe Bachelorarbeit: 28.02.2027', 'Abgabe Bachelorarbeit', '2027-02-28 00:00', { allDay: true, kind: 'deadline' }),
+  de('Zahnarzt nächsten Montag 10:30', 'Zahnarzt', '2026-12-07 10:30', { end: '2026-12-07 11:30' }),
+  de('Fußball heute 18-20 Uhr Sportplatz Nord', 'Fußball', '2026-12-03 18:00', { end: '2026-12-03 20:00', location: 'Sportplatz Nord' }),
+  de(
+    `Ihr Termin:
+Datum: 09.12.2026
+Uhrzeit: 16:20 Uhr
+Ort: Bürgeramt Mitte, Karl-Marx-Allee 31`,
+    'Ihr Termin',
+    '2026-12-09 16:20',
+    { end: '2026-12-09 17:20', location: 'Bürgeramt Mitte, Karl-Marx-Allee 31' },
+  ),
+  de('Geburtstag Oma 27.1.', 'Geburtstag Oma', '2027-01-27 00:00', { allDay: true }),
 ];
 
 function de(...args: Parameters<typeof e>): Case {
