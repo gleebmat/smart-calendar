@@ -1,0 +1,76 @@
+/**
+ * Every event in SMAC can be edited and deleted. Where the change goes depends on where it came from:
+ *
+ * - own       made in SMAC (or imported from a file): changed here, synced to the user's other devices.
+ * - google    from a Google calendar the user may change: changed in Google Calendar, then here.
+ * - local     from a link (Outlook, iCloud, any .ics address) or a calendar the user may only read:
+ *             the source can't be changed, so SMAC keeps the edit as its own event that stands in for
+ *             the original ("replaces" it). A deletion is such an event marked hidden. Being SMAC's own
+ *             events, both travel to the user's other devices with the rest of the SMAC calendar.
+ */
+import { deleteGoogleEvent, googleWritable, saveGoogleEvent } from './accounts';
+import type { CalendarEvent, EventDraft } from './model';
+import { store } from './store';
+
+export type EditMode = 'own' | 'google' | 'local';
+
+/** The key an event from elsewhere is known by across refreshes: its source and its id there. */
+export const externalKey = (e: Pick<CalendarEvent, 'externalSource' | 'externalId'>): string | null =>
+  e.externalSource && e.externalSource !== 'ics' && e.externalId ? `${e.externalSource}|${e.externalId}` : null;
+
+export function editMode(e: CalendarEvent | undefined): EditMode {
+  if (!e || !externalKey(e)) return 'own';
+  return googleWritable(e) ? 'google' : 'local';
+}
+
+/** What the calendar shows: SMAC's stand-ins instead of the events they replace, and no deleted ones. */
+export function visible(events: CalendarEvent[]): CalendarEvent[] {
+  const replaced = new Set<string>();
+  for (const e of events) if (e.replaces) replaced.add(e.replaces);
+  if (!replaced.size) return events;
+  return events.filter((e) => {
+    if (e.hidden) return false;
+    const k = externalKey(e);
+    return !(k && replaced.has(k));
+  });
+}
+
+/** Saves an edit of `existing` (from anywhere). Own events go through the caller's usual path instead. */
+export async function saveEdit(existing: CalendarEvent, draft: EventDraft): Promise<CalendarEvent> {
+  const mode = editMode(existing);
+  if (mode === 'google') return saveGoogleEvent(existing, draft);
+  if (mode === 'local') {
+    // A stand-in of SMAC's own: no id from the source, no source, and the key of what it replaces.
+    return store.save({ ...draft, id: undefined, externalId: undefined, externalSource: undefined, seriesId: undefined, repeatLabel: undefined, replaces: externalKey(existing)! });
+  }
+  return store.save(draft);
+}
+
+/** Deletes an event from anywhere (one occurrence; series are handled by the caller). */
+export async function deleteEdit(existing: CalendarEvent): Promise<void> {
+  const mode = editMode(existing);
+  if (mode === 'google') return deleteGoogleEvent(existing);
+  if (mode === 'local') {
+    const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = existing;
+    await store.save({ ...rest, externalId: undefined, externalSource: undefined, seriesId: undefined, repeatLabel: undefined, replaces: externalKey(existing)!, hidden: true });
+    return;
+  }
+  // A stand-in deleted: keep hiding the original, now as a deletion.
+  if (existing.replaces) {
+    await store.save({ ...existing, hidden: true });
+    return;
+  }
+  await store.remove(existing.id);
+}
+
+/**
+ * After `source` was refreshed with `drafts`: forgets deletions of events the source no longer has
+ * (gone there too, or out of its time range), so they don't pile up. An empty refresh proves nothing
+ * (a calendar just published can come back empty for a while) and changes nothing.
+ */
+export async function pruneHidden(source: string, drafts: Pick<EventDraft, 'externalId'>[]): Promise<void> {
+  if (!drafts.length) return;
+  const present = new Set(drafts.map((d) => `${source}|${d.externalId}`));
+  const stale = (await store.all()).filter((e) => e.hidden && e.replaces?.startsWith(`${source}|`) && !present.has(e.replaces));
+  for (const e of stale) await store.remove(e.id);
+}

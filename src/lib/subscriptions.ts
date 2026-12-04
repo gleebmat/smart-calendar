@@ -7,6 +7,7 @@
  * tokens, and the link can be revoked in Google at any time.
  */
 import { accountCalendarName } from './accounts';
+import { pruneHidden } from './editing';
 import { fromIcs } from './ics';
 import type { ColorKey } from './model';
 import { COLOR_KEYS } from './model';
@@ -100,8 +101,10 @@ export const sourceOf = (id: string) => `sub:${id}`;
 /** Downloads one calendar and replaces its events. Throws on a bad link or a non-calendar answer. */
 async function syncOne(sub: Subscription): Promise<number> {
   const text = await download(sub.url);
-  const drafts = fromIcs(text).map((d) => ({ ...d, color: sub.color, externalSource: sourceOf(sub.id) }));
+  // Colours follow the titles (autoColor), as for every other event: one calendar, not one colour per source.
+  const drafts = fromIcs(text).map((d) => ({ ...d, externalSource: sourceOf(sub.id) }));
   await store.replaceSource(sourceOf(sub.id), drafts);
+  await pruneHidden(sourceOf(sub.id), drafts);
   return drafts.length;
 }
 
@@ -133,6 +136,3 @@ export function sourceLabel(source: string | undefined): string | null {
   if (source === 'ics') return 'an .ics file';
   return source;
 }
-
-/** Events that belong to another calendar: shown here, changed there. */
-export const isReadOnlySource = (source: string | undefined) => !!source && (source.startsWith('sub:') || source.startsWith('acct:'));

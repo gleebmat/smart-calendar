@@ -1,28 +1,28 @@
 /**
  * "Calendars": what is connected to SMAC, and adding more.
  *
- * Two ways for Google, Outlook and Apple:
- *  - Sign in (Apple: Apple ID + app-specific password). Google and Microsoft also keep SMAC's own
- *    calendar in the account's hidden app storage, so every device that signs in shows it.
- *  - Paste the calendar's secret link: read-only, no account needed.
+ *  - Google: sign in. SMAC keeps its own calendar in the account's hidden app storage, so every device
+ *    that signs in shows it, and adds the Google calendars the user picks. Edits go back to Google.
+ *  - Outlook, iCloud (and Google, if preferred): paste the calendar's secret link. The source can't be
+ *    changed through it, so edits of its events stay in SMAC (see lib/editing.ts).
  */
 import { useEffect, useState } from 'react';
 import type { AccountsState, AccountStatus, CopyProvider, Provider } from '../lib/accounts';
 import {
   accountStatus, connect, disconnect, loadAccounts, PROVIDER_NAMES, setAccountClient, setHolder, syncAccounts, updateRemoteCalendar,
 } from '../lib/accounts';
-import type { ColorKey } from '../lib/model';
-import { COLOR_KEYS, COLORS } from '../lib/model';
+import { COLORS } from '../lib/model';
 import { isTauri } from '../lib/platform';
 import type { Subscription } from '../lib/subscriptions';
 import { addSubscription, loadSubscriptions, removeSubscription, syncAll, updateSubscription } from '../lib/subscriptions';
 import type { IconName } from './Icon';
 import { Icon } from './Icon';
 
-const PROVIDERS: { id: Provider; icon: IconName; title: string; signIn: string }[] = [
+/** Sign-in where SMAC has it; Outlook (personal Microsoft accounts) and iCloud connect by link. */
+const PROVIDERS: { id: Provider; icon: IconName; title: string; signIn?: string }[] = [
   { id: 'google', icon: 'google', title: 'Google Calendar', signIn: 'Sign in with Google' },
-  { id: 'microsoft', icon: 'microsoft', title: 'Outlook', signIn: 'Sign in with Microsoft' },
-  { id: 'apple', icon: 'apple', title: 'Apple iCloud', signIn: 'Connect iCloud' },
+  { id: 'microsoft', icon: 'microsoft', title: 'Outlook' },
+  { id: 'apple', icon: 'apple', title: 'Apple iCloud' },
 ];
 
 type Adding = { provider: Provider; how: 'signin' | 'link' } | null;
@@ -36,7 +36,7 @@ export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: 
   const [error, setError] = useState<string | null>(null);
 
   const refreshStatus = () => {
-    for (const p of PROVIDERS) void accountStatus(p.id).then((s) => setStatus((old) => ({ ...old, [p.id]: s })));
+    for (const p of PROVIDERS) if (p.signIn) void accountStatus(p.id).then((s) => setStatus((old) => ({ ...old, [p.id]: s })));
   };
   useEffect(() => {
     refreshStatus();
@@ -101,7 +101,7 @@ export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: 
           )}
         </div>
 
-        <div className={`conn-home ${accounts.holder ? 'on' : ''}`}>
+        <div className={`conn-home ${accounts.holder ? 'on' : ''} ${accounts.holder && accounts.copy.lastError ? 'bad' : ''}`}>
           <span className="conn-dot" />
           <div>
             <b>Your SMAC calendar</b>
@@ -110,7 +110,7 @@ export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: 
                 ? `Kept in your ${PROVIDER_NAMES[accounts.holder]} account${accounts.accounts[accounts.holder]?.email ? ` (${accounts.accounts[accounts.holder]!.email})` : ''}, hidden from your other calendars. ${
                     accounts.copy.lastError ? '' : accounts.copy.lastSync ? `Synced ${relativePast(new Date(accounts.copy.lastSync))}.` : 'Syncing…'
                   }`
-                : 'On this device only. Sign in with Google or Microsoft to have it on all your devices.'}
+                : 'On this device only. Sign in with Google to have it on all your devices.'}
             </small>
             {accounts.copy.lastError && accounts.holder && <small className="bad">{accounts.copy.lastError}</small>}
           </div>
@@ -158,7 +158,7 @@ export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: 
                   ))}
                 </div>
               )}
-              <p className="g-note">Their events show in your SMAC calendar, read-only: change them in {meta.title}. SMAC never writes to them.</p>
+              <p className="g-note">Their events show in your SMAC calendar. Change or delete one in SMAC and it changes in {meta.title} too.</p>
             </section>
           );
         })}
@@ -171,16 +171,9 @@ export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: 
                 <div className="cal-info">
                   <input className="cal-name" value={s.name} aria-label="Calendar name" onChange={(e) => updateSubscription(s.id, { name: e.target.value })} />
                   <small className={s.lastError ? 'bad' : ''}>
-                    {s.lastError ? s.lastError : `link · read-only · ${s.lastSync ? `${s.count ?? 0} events, updated ${relativePast(new Date(s.lastSync))}` : 'not synced yet'}`}
+                    {s.lastError ? s.lastError : `link · ${s.lastSync ? `${s.count ?? 0} events, updated ${relativePast(new Date(s.lastSync))}` : 'not synced yet'}`}
                   </small>
                 </div>
-                <Swatches
-                  value={s.color}
-                  onPick={(k) => {
-                    updateSubscription(s.id, { color: k });
-                    void syncAll();
-                  }}
-                />
                 <button
                   className="icon-btn"
                   aria-label={`Remove ${s.name}`}
@@ -209,12 +202,13 @@ export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: 
                   </span>
                   <b>{p.title}</b>
                 </div>
+                {p.signIn && (
                 <button
                   className="btn btn-primary btn-sm"
                   disabled={on || !!busy}
                   onClick={() => {
                     setError(null);
-                    if (p.id !== 'apple' && status[p.id]?.configured) {
+                    if (status[p.id]?.configured) {
                       void act(`in-${p.id}`, () => connect(p.id), `Connected to ${p.title}`);
                       setAdding({ provider: p.id, how: 'signin' });
                     } else setAdding(adding?.provider === p.id && adding.how === 'signin' ? null : { provider: p.id, how: 'signin' });
@@ -222,8 +216,9 @@ export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: 
                 >
                   {on ? 'Signed in' : busy === `in-${p.id}` ? 'Finish in your browser…' : acct ? 'Sign in again' : p.signIn}
                 </button>
+                )}
                 <button
-                  className="btn btn-sm"
+                  className={`btn btn-sm ${p.signIn ? '' : 'btn-primary'}`}
                   onClick={() => {
                     setError(null);
                     setAdding(adding?.provider === p.id && adding.how === 'link' ? null : { provider: p.id, how: 'link' });
@@ -237,9 +232,6 @@ export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: 
         </div>
 
         {adding?.how === 'link' && <LinkForm provider={adding.provider} onDone={(name) => onToast(`Added ${name}`)} />}
-        {adding?.how === 'signin' && adding.provider === 'apple' && !accounts.accounts.apple && (
-          <AppleForm busy={busy === 'in-apple'} onSubmit={(email, password) => act('in-apple', () => connect('apple', { email, password }), 'Connected to iCloud').then((ok) => ok && setAdding(null))} />
-        )}
         {adding?.how === 'signin' && adding.provider !== 'apple' && status[adding.provider] && !status[adding.provider]!.configured && (
           <ClientForm provider={adding.provider} onSaved={() => refreshStatus()} />
         )}
@@ -252,16 +244,6 @@ export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: 
         {error && <div className="cal-error">{error}</div>}
         {!isTauri && <div className="cal-note">Accounts and links work in the SMAC app (Windows, macOS, Linux, Android), not in this browser preview.</div>}
       </div>
-    </div>
-  );
-}
-
-function Swatches({ value, onPick }: { value: ColorKey; onPick: (k: ColorKey) => void }) {
-  return (
-    <div className="swatches small">
-      {COLOR_KEYS.filter((k) => k !== 'rose').map((k) => (
-        <button key={k} type="button" aria-label={k} className={`swatch ${value === k ? 'on' : ''}`} style={{ ['--c' as string]: COLORS[k] }} onClick={() => onPick(k)} />
-      ))}
     </div>
   );
 }
@@ -321,7 +303,7 @@ function LinkForm({ provider, onDone }: { provider: Provider; onDone: (name: str
         {help.steps.map((s) => (
           <li key={s}>{s}</li>
         ))}
-        <li>Paste it here. SMAC checks it every 15 minutes (read-only; the provider may take a little while to update it).</li>
+        <li>Paste it here. SMAC checks it every 15 minutes (the provider may take a little while to update it). You can change its events in SMAC; the changes stay in SMAC, on all your devices.</li>
       </ol>
       <div className="cal-add">
         <input value={url} placeholder={help.placeholder} spellCheck={false} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && url && void add()} />
@@ -331,43 +313,6 @@ function LinkForm({ provider, onDone }: { provider: Provider; onDone: (name: str
         </button>
       </div>
       {error && <div className="cal-error">{error}</div>}
-    </div>
-  );
-}
-
-function AppleForm({ busy, onSubmit }: { busy: boolean; onSubmit: (email: string, password: string) => void }) {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  return (
-    <div className="g-setup">
-      <p>
-        Apple lets other apps into iCloud Calendar only with an <b>app-specific password</b> (not your Apple ID password). It takes a minute:
-      </p>
-      <ol className="cal-steps">
-        <li>
-          Open{' '}
-          <button className="link-btn" type="button" onClick={() => void openHelp('apple-passwords')}>
-            account.apple.com
-          </button>{' '}
-          and sign in.
-        </li>
-        <li>Sign-In and Security → App-Specific Passwords → “+”, name it “SMAC”.</li>
-        <li>Copy the password (xxxx-xxxx-xxxx-xxxx) and paste it below.</li>
-      </ol>
-      <form
-        className="g-fields"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (email.trim() && password.trim()) onSubmit(email, password);
-        }}
-      >
-        <input value={email} type="email" autoComplete="username" placeholder="Apple ID email" spellCheck={false} onChange={(e) => setEmail(e.target.value)} />
-        <input value={password} type="password" autoComplete="off" placeholder="App-specific password" spellCheck={false} onChange={(e) => setPassword(e.target.value)} />
-        <button className="btn btn-primary" disabled={!email.trim() || !password.trim() || busy}>
-          {busy ? 'Checking…' : 'Connect'}
-        </button>
-      </form>
-      <p className="g-note">SMAC keeps the password on this device only and uses it just to read your iCloud calendars. You can revoke it at account.apple.com any time.</p>
     </div>
   );
 }
@@ -414,15 +359,6 @@ function ClientForm({ provider, onSaved }: { provider: CopyProvider; onSaved: ()
       {error && <div className="cal-error">{error}</div>}
     </div>
   );
-}
-
-async function openHelp(page: 'apple-passwords') {
-  if (!isTauri) {
-    window.open('https://account.apple.com/account/manage', '_blank', 'noopener');
-    return;
-  }
-  const { invoke } = await import('@tauri-apps/api/core');
-  await invoke('open_help', { page });
 }
 
 function relativePast(d: Date): string {
