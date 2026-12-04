@@ -61,7 +61,8 @@ export function QuickWindow() {
 
   if (!session) return null;
   return (
-    <div ref={box} style={{ width: 620, padding: '14px 20px 26px' }}>
+    // Wider than 640: at 640 and below app.css switches to the phone layout (a full-screen sheet).
+    <div ref={box} style={{ width: 660, padding: '14px 20px 26px' }}>
       <QuickAdd
         key={session.key}
         initialText={session.text}

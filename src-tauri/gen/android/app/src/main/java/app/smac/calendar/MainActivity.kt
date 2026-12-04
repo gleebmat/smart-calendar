@@ -35,8 +35,20 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
-    if (remember(intent)) {
-      webView?.post { webView?.evaluateJavascript("window.dispatchEvent(new Event('smac:shared'))", null) }
+    if (remember(intent)) announce()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    if (pending != null) announce()
+  }
+
+  /** Tells a loaded page that text is waiting; the page then calls takeShared(). */
+  private fun announce() {
+    for (delay in longArrayOf(0, 600, 1800)) {
+      webView?.postDelayed({
+        if (pending != null) webView?.evaluateJavascript("window.dispatchEvent(new Event('smac:shared'))", null)
+      }, delay)
     }
   }
 
