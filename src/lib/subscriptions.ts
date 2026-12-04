@@ -6,7 +6,7 @@
  * One-way (Google -> SMAC) on purpose: it needs no Google account login, no cloud project and no
  * tokens, and the link can be revoked in Google at any time.
  */
-import { googleCalendarName } from './google';
+import { accountCalendarName } from './accounts';
 import { fromIcs } from './ics';
 import type { ColorKey } from './model';
 import { COLOR_KEYS } from './model';
@@ -129,10 +129,10 @@ function patch(id: string, p: Partial<Subscription>) {
 export function sourceLabel(source: string | undefined): string | null {
   if (!source) return null;
   if (source.startsWith('sub:')) return loadSubscriptions().find((s) => sourceOf(s.id) === source)?.name ?? 'a subscribed calendar';
-  if (source.startsWith('gcal:')) return googleCalendarName(source);
+  if (source.startsWith('acct:')) return accountCalendarName(source);
   if (source === 'ics') return 'an .ics file';
   return source;
 }
 
 /** Events that belong to another calendar: shown here, changed there. */
-export const isReadOnlySource = (source: string | undefined) => !!source && (source.startsWith('sub:') || source.startsWith('gcal:'));
+export const isReadOnlySource = (source: string | undefined) => !!source && (source.startsWith('sub:') || source.startsWith('acct:'));

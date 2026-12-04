@@ -1,10 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   addDays, formatDayShort, formatMonthYear, formatTime, formatWeekday, sameDay, startOfDay, startOfMonth, startOfWeek,
   timeLeft,
 } from '../lib/dates';
+import type { Provider } from '../lib/accounts';
+import { loadAccounts, PROVIDER_NAMES } from '../lib/accounts';
 import type { CalendarEvent } from '../lib/model';
-import { colorOf } from '../lib/model';
+import { colorOf, COLORS } from '../lib/model';
+import { loadSubscriptions } from '../lib/subscriptions';
 import { Icon } from './Icon';
 
 interface Props {
@@ -15,9 +18,11 @@ interface Props {
   now: Date;
   onPickDay: (d: Date) => void;
   onOpen: (ev: CalendarEvent) => void;
+  /** Opens the Calendars dialog. */
+  onCalendars: () => void;
 }
 
-export function Sidebar({ days, className = '', events, now, onPickDay, onOpen }: Props) {
+export function Sidebar({ days, className = '', events, now, onPickDay, onOpen, onCalendars }: Props) {
   const upcoming = useMemo(
     () =>
       events
@@ -90,7 +95,60 @@ export function Sidebar({ days, className = '', events, now, onPickDay, onOpen }
           })}
         </div>
       </section>
+
+      <Connected onCalendars={onCalendars} />
     </aside>
+  );
+}
+
+/** What is connected to SMAC: where SMAC's calendar is kept, the account calendars shown, the links. */
+function Connected({ onCalendars }: { onCalendars: () => void }) {
+  const [accounts, setAccounts] = useState(loadAccounts);
+  const [subs, setSubs] = useState(loadSubscriptions);
+  useEffect(() => {
+    const a = () => setAccounts(loadAccounts());
+    const b = () => setSubs(loadSubscriptions());
+    window.addEventListener('smac:accounts', a);
+    window.addEventListener('smac:subscriptions', b);
+    return () => {
+      window.removeEventListener('smac:accounts', a);
+      window.removeEventListener('smac:subscriptions', b);
+    };
+  }, []);
+
+  const holder = accounts.holder;
+  const rows: { key: string; name: string; note: string; color: string; bad?: boolean }[] = [];
+  for (const p of Object.keys(accounts.accounts) as Provider[]) {
+    const acc = accounts.accounts[p]!;
+    for (const c of acc.calendars.filter((x) => x.on)) {
+      rows.push({ key: `${p}:${c.id}`, name: c.name, note: PROVIDER_NAMES[p], color: COLORS[c.color], bad: !!acc.lastError });
+    }
+  }
+  for (const s of subs) rows.push({ key: s.id, name: s.name, note: 'link', color: COLORS[s.color], bad: !!s.lastError });
+
+  return (
+    <section className="connected">
+      <div className="side-title">Calendars</div>
+      <button className="conn-line" onClick={onCalendars} title="Calendars and accounts">
+        <span className={`conn-state ${holder ? (accounts.copy.lastError ? 'bad' : 'ok') : ''}`} />
+        <span className="text">
+          <b>SMAC</b>
+          <small>{holder ? (accounts.copy.lastError ? 'sync problem, tap to see' : `synced via ${PROVIDER_NAMES[holder]}`) : 'this device only'}</small>
+        </span>
+      </button>
+      {rows.map((r) => (
+        <button key={r.key} className="conn-line" onClick={onCalendars} style={{ ['--c' as string]: r.color }}>
+          <span className={`conn-state cal ${r.bad ? 'bad' : ''}`} />
+          <span className="text">
+            <b>{r.name}</b>
+            <small>{r.bad ? 'sync problem, tap to see' : r.note}</small>
+          </span>
+        </button>
+      ))}
+      <button className="link-btn conn-add" onClick={onCalendars}>
+        + Connect Google, Outlook or iCloud
+      </button>
+    </section>
   );
 }
 
@@ -103,7 +161,7 @@ const firstOfSeries = () => {
 /** When a deadline actually runs out: the end of its day if it has no time. */
 const dueAt = (e: CalendarEvent) => (e.allDay ? addDays(startOfDay(new Date(e.start)), 1) : new Date(e.start));
 
-function MiniMonth({ days, events, now, onPickDay }: Omit<Props, 'onOpen' | 'className'>) {
+function MiniMonth({ days, events, now, onPickDay }: Omit<Props, 'onOpen' | 'className' | 'onCalendars'>) {
   const middle = days[Math.floor(days.length / 2)];
   const [month, setMonth] = useState(() => startOfMonth(middle));
   const shownFrom = days[0].getTime();

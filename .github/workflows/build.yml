@@ -1,8 +1,9 @@
 # Builds SMAC for every platform. Run it from the Actions tab ("Run workflow"), or push a tag like v0.2.0
 # to also get a draft GitHub release with all files attached.
 #
-# Optional repository secrets: SMAC_GOOGLE_CLIENT_ID and SMAC_GOOGLE_CLIENT_SECRET bake your Google
-# OAuth client into the apps, so "Sign in with Google" works without pasting it on each device.
+# Repository secrets SMAC_GOOGLE_CLIENT_ID, SMAC_GOOGLE_CLIENT_SECRET and SMAC_MICROSOFT_CLIENT_ID build the
+# sign-in apps into SMAC, so "Sign in with Google / Microsoft" just works (README: one-time setup).
+# Without them the builds still work; only the sign-in buttons say "not set up in this build".
 name: Build
 
 on:
@@ -16,6 +17,7 @@ permissions:
 env:
   SMAC_GOOGLE_CLIENT_ID: ${{ secrets.SMAC_GOOGLE_CLIENT_ID }}
   SMAC_GOOGLE_CLIENT_SECRET: ${{ secrets.SMAC_GOOGLE_CLIENT_SECRET }}
+  SMAC_MICROSOFT_CLIENT_ID: ${{ secrets.SMAC_MICROSOFT_CLIENT_ID }}
 
 jobs:
   checks:
