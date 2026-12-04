@@ -710,7 +710,8 @@ function findLoosePlace(text: string, packs: LanguagePack[], hits: Hit[]): Place
         const lead = value.length - value.trimStart().length;
         value = value.trim();
         valueStart += lead;
-        const article = /^(?:the|der|die|das|dem|den)\s+/i.exec(value);
+        // "at the station" drops the article; "@ The Ivy" keeps it, it is part of the name.
+        const article = /^(?:the|der|die|das|dem|den)\s+/.exec(value);
         if (article) {
           value = value.slice(article[0].length);
           valueStart += article[0].length;

@@ -329,5 +329,13 @@ describe('spoken times, parts of the day and word orders', () => {
     expectEvent('Im Büro am Montag um 9 Teamrunde', { title: 'Teamrunde', start: '2026-12-07 09:00', location: 'Büro' });
     expectEvent('Morgen 19 Uhr Kino mit Lisa im Cinemaxx', { title: 'Kino mit Lisa', start: '2026-12-04 19:00', location: 'Cinemaxx' });
     expectEvent('Concert, Olympiahalle, 20.12., 19:30', { title: 'Concert', start: '2026-12-20 19:30', location: 'Olympiahalle' });
+    expectEvent('Dinner 8pm Sat @ The Ivy', { title: 'Dinner', start: '2026-12-05 20:00', location: 'The Ivy' });
+  });
+
+  it('office shorthand: EOD, after work, Feierabend', () => {
+    expectEvent('Submit report by EOD Friday', { title: 'Submit report', start: '2026-12-04 17:00', kind: 'deadline' });
+    expectEvent('Report due Friday EOD', { title: 'Report', start: '2026-12-04 17:00', kind: 'deadline' });
+    expectEvent('Gym tomorrow after work', { title: 'Gym', start: '2026-12-04 18:00' });
+    expectEvent('Sport morgen nach Feierabend', { title: 'Sport', start: '2026-12-04 18:00' });
   });
 });

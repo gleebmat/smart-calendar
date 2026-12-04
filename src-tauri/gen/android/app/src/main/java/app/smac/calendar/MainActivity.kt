@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -30,6 +31,16 @@ class MainActivity : TauriActivity() {
       WindowInsetsCompat.CONSUMED
     }
     remember(intent)
+    // Back closes the open card, dialog or drawer first (window.smacBack() says whether it did);
+    // with nothing open, SMAC goes to the background like other apps do.
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        val view = webView ?: return run { moveTaskToBack(true) }
+        view.evaluateJavascript("(window.smacBack ? window.smacBack() : false) === true") { handled ->
+          if (handled != "true") moveTaskToBack(true)
+        }
+      }
+    })
   }
 
   override fun onNewIntent(intent: Intent) {

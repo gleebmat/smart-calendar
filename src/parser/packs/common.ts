@@ -142,6 +142,14 @@ export function withExtraGrammar(c: Chrono, g: Grammar): Chrono {
     },
   });
 
+  // Office shorthand: "by EOD Friday", "Freitag Dienstschluss" = 17:00; "after work", "nach Feierabend" = 18:00.
+  c.parsers.push({
+    pattern: () =>
+      /(?<![\p{L}])(?:(EOD|COB|EOB|end of (?:the )?(?:business |work(?:ing)? )?day|close of business|Dienstschluss|Büroschluss)|(after work|nach (?:der Arbeit|Feierabend|dem Büro)))(?![\p{L}])/iu,
+    extract: (context, match) =>
+      context.createParsingResult(match.index ?? 0, match[0], { hour: match[1] ? 17 : 18, minute: 0, meridiem: 1 }),
+  });
+
   // "15h", "9h30" (the way much of Europe writes times; chrono's German grammar knows it already).
   // A lone "2h" is a length ("for 2h"), so an hour without minutes counts from 8 on.
   // First in the list: chrono's own English reads "15h" as "in 15 hours" and keeps the first of two equal finds.
