@@ -39,8 +39,9 @@ Builds for every platform come from GitHub Actions: *Actions → Build → Run w
 - **Day, 3 days or week** (<kbd>D</kbd>, <kbd>3</kbd>, <kbd>W</kbd>). Phones start in Day view with a strip of the week's days; swipe left or right to go on. Week view: drag over the hours you need to create an event for exactly that range (snaps to 15 minutes); a click gives a one-hour slot. One click on a card opens it in place with everything it holds, another click closes it, a double click edits. Cards lift and tilt toward the cursor (the same feel as the rooms on our hackathon 3D campus map).
 - **Colours by themselves.** An event's colour follows from its title, so every "Work" looks the same and the week isn't one block of blue. Deadlines are rose; each subscribed calendar gets its own colour.
 - **Sidebar.** Mini month, deadlines with the time left ("5 h 20 min left", "2 d left"), up next with a countdown; three at a time with a thin scrollbar.
-- **Two-way Google Calendar sync** (optional, see below): events you make in SMAC appear in Google on all your devices, and events you add in Google appear in SMAC. Your other Google calendars can be shown alongside (read only).
+- **Sign in with Google, Microsoft or iCloud** (optional, see below): the same SMAC calendar on every device, and the account's own calendars shown next to it, read only. Nothing named SMAC appears in your Google, Outlook or Apple calendars.
 - **Any calendar by link (Outlook, iCloud, Google, school timetables).** Paste a calendar's secret iCal link (Calendars dialog, with step-by-step help) and SMAC keeps a copy up to date: on start and every 15 minutes. One way, no login.
+- **See what's connected.** The sidebar's *Calendars* list shows where your SMAC calendar is kept, every connected calendar and link, and a red dot when one has a problem.
 - **Import / export `.ics`.** Works with Google Calendar, Outlook and Apple Calendar. Recurring events are expanded.
 - **Light and dark theme**, keyboard first: <kbd>/</kbd> or <kbd>N</kbd> new event, <kbd>T</kbd> today, <kbd>←</kbd>/<kbd>→</kbd> back and forward; pasting anywhere opens the card.
 - **Desktop app (Tauri 2).** A system-wide <kbd>Ctrl</kbd>+<kbd>E</kbd> (<kbd>⌘</kbd>+<kbd>E</kbd> on macOS) that works over Chrome and any other app, and a tray icon. The floating card is preloaded, so it appears instantly. Closing the window keeps SMAC in the tray.
@@ -55,23 +56,47 @@ Builds for every platform come from GitHub Actions: *Actions → Build → Run w
 
 Your calendar is stored **on the device** (an SQLite file in the app's data folder; in a browser, in the browser's storage). It works offline and needs no account. Export to `.ics` at any time.
 
-To have the same calendar on your laptop and your phone, turn on **Google sync** (Calendars → Google Calendar → Sign in with Google). SMAC then:
+Open **Calendars** (menu, or *+ Connect…* in the sidebar). Each of Google, Outlook and iCloud has two ways in:
 
-- creates a calendar called **SMAC** in your Google account and keeps it two-way in sync with the device: on start, every 5 minutes, and a few seconds after each change. The last change wins.
-- can show your other Google calendars (Personal, Work, Holidays, shared ones) next to yours, read only. Tick them in the list.
-- only ever asks Google for "calendars this app created" (full access) and "read your calendars" (read only). It cannot touch your other calendars. There is no SMAC server: the phone and the laptop talk to Google directly. Sign out revokes the access.
+| | Sign in | Paste a link |
+|---|---|---|
+| Google | **Sign in with Google** | the calendar's *Secret address in iCal format* |
+| Outlook / Microsoft 365 | **Sign in with Microsoft** | a *published* calendar's ICS link |
+| iCloud | **Connect iCloud**: Apple ID + an app-specific password | a *Public Calendar* link (webcal://) |
 
-### One-time Google setup (5 minutes)
+**Signing in with Google or Microsoft** does two things:
 
-Google requires each app that uses its Calendar API to have a "client". Because SMAC has no server, you create your own (free):
+- **Your SMAC calendar is kept in that account**, as one hidden file in the app's own storage (Google Drive's app data folder, OneDrive's *Apps* folder). It never shows up in Google Calendar or Outlook, and SMAC can't see your other files. On the phone, open SMAC, sign in with the same account, and the same calendar is there. Devices sync on start, every 2 minutes, when you come back to the app and a few seconds after a change; each event's newer change wins, and deletions carry over. Every device keeps a full copy and works offline. With both accounts signed in, you choose which one keeps it.
+- **The account's calendars** (Personal, Work, Birthdays, shared ones) are shown next to yours, read only, every 5 minutes. Tick the ones you want and pick their colours. SMAC asks only for *read* access to calendars, so it can't change or add anything there.
 
-1. Open [console.cloud.google.com](https://console.cloud.google.com), create a project (e.g. "SMAC").
-2. *APIs & Services → Library*: enable **Google Calendar API**.
-3. *Google Auth Platform → Branding*: app name "SMAC", your email. *Audience*: External, then **Publish app** (in "Testing" Google signs you out every 7 days). Google shows an "unverified app" warning on sign-in: *Advanced → Go to SMAC*. That's fine for your own use.
+**iCloud** has no app storage that other apps may use, so it only shows your iCloud calendars (read only). Apple doesn't let apps sign in with your real password: make an *app-specific password* at [account.apple.com](https://account.apple.com/account/manage) → *Sign-In and Security → App-Specific Passwords* and paste it into SMAC (the form links there). It is stored on the device and only sent to Apple.
+
+There is no SMAC server: every device talks to Google, Microsoft or Apple directly. Sign out removes the account's calendars from SMAC (Google's access is revoked too); your SMAC events stay on the device.
+
+### For the publisher: one-time setup of the sign-in apps
+
+Google and Microsoft only let a registered app sign people in. **You do this once**, for the builds you hand out; people who install SMAC just click *Sign in*. Both are free.
+
+**Google** (about 10 minutes)
+
+1. [console.cloud.google.com](https://console.cloud.google.com): create a project, e.g. "SMAC".
+2. *APIs & Services → Library*: enable **Google Drive API** and **Google Calendar API**.
+3. *Google Auth Platform → Branding*: app name "SMAC", your support email. *Audience*: **External**, then **Publish app** (in "Testing", sign-ins expire after 7 days). *Data access*: add the scopes `.../auth/drive.appdata` and `.../auth/calendar.readonly`.
 4. *Clients → Create client → Desktop app*. Copy the **Client ID** and **Client secret**.
-5. In SMAC: *Calendars → Google Calendar*, paste both into the setup form, Save, then **Sign in with Google**. Do the same on the phone (or bake them into the builds, below).
+5. GitHub → the repository → *Settings → Secrets and variables → Actions*: add `SMAC_GOOGLE_CLIENT_ID` and `SMAC_GOOGLE_CLIENT_SECRET`. The next Actions build includes them. (A desktop app's "secret" isn't secret in Google's sense: it is useless without the user's own sign-in.)
 
-To skip step 5 on each device, add them as repository secrets `SMAC_GOOGLE_CLIENT_ID` and `SMAC_GOOGLE_CLIENT_SECRET`; the GitHub Actions builds then include them. (For a desktop app the "secret" isn't secret in Google's sense; it can't be used without your sign-in.)
+Until Google verifies the app (optional, needs a privacy-policy page), users see *"Google hasn't verified this app"*: *Advanced → Go to SMAC*, and at most 100 people can sign in. Neither scope is a "restricted" one, so verification is a review form, not a paid security audit.
+
+**Microsoft** (about 5 minutes)
+
+1. [entra.microsoft.com](https://entra.microsoft.com) (any Microsoft account works) → *App registrations → New registration*. Name "SMAC"; *Supported account types*: **Accounts in any organizational directory and personal Microsoft accounts**.
+2. *Authentication → Add a platform → Mobile and desktop applications*: redirect URI `http://localhost`. Set **Allow public client flows** to *Yes*.
+3. *API permissions → Add → Microsoft Graph → Delegated*: `Calendars.Read`, `Files.ReadWrite.AppFolder`, `User.Read`, `offline_access`.
+4. Copy the *Application (client) ID* into the repository secret `SMAC_MICROSOFT_CLIENT_ID`. There is no secret.
+
+Some work or school accounts only allow apps their admin has approved; personal Outlook.com and Hotmail accounts work as they are.
+
+For a local build, set the same names as environment variables before `npm run app:build`. A build without them shows "not set up in this build" and still offers *Paste a link*.
 
 ## Run it
 
@@ -80,7 +105,7 @@ Needs [Node.js](https://nodejs.org) 20+ and, for the desktop app, [Rust](https:/
 ```bash
 npm install
 npm run dev      # the UI in a browser at http://localhost:1420 (no global shortcut there)
-npm test         # parser corpus (5,300+ cases), repeat rules, .ics, Google mapping, helpers
+npm test         # parser corpus (5,300+ cases), repeat rules, .ics, Google and Outlook mapping, the sync merge, helpers
 npm run app      # the desktop app with the global shortcut and tray
 npm run app:build  # installers for this OS
 npx tauri android build --apk   # the Android APK (needs JDK 17, Android SDK + NDK; see the workflow)
@@ -101,13 +126,15 @@ src/
     corpus/        the recognition corpus: generated sentences + real emails and chats
   components/      QuickAdd (the card), WhenPicker, RepeatField, SuggestInput, WeekView, Sidebar, Calendars
   lib/             storage (SQLite in the app, localStorage in a browser), .ics, subscriptions, dates,
-                   google.ts (two-way sync), gcalMap.ts (SMAC <-> Google events), view.ts (day/3 days/week)
+                   accounts.ts (Google, Microsoft, iCloud), cloudCopy.ts (the three-way merge of SMAC's copy),
+                   gcalMap.ts (Google events -> SMAC), view.ts (day/3 days/week)
   App.tsx          the calendar window
   QuickWindow.tsx  the floating Ctrl+E window
 src-tauri/src/
   desktop.rs       tray, global shortcut, showing the card on the screen you're working on
   selection.rs     reads the selected text: Linux primary selection, else copy and restore the clipboard
-  google.rs        Google sign-in (OAuth with PKCE, loopback redirect), tokens, Calendar API calls
+  accounts.rs      Google and Microsoft sign-in (OAuth with PKCE, loopback redirect), tokens, the allowed
+                   API calls; iCloud CalDAV with an app-specific password
 src-tauri/gen/android/
   .../MainActivity.kt   "Add to SMAC" in the text-selection menu and Share, handed to the web UI
 ```
@@ -115,9 +142,8 @@ src-tauri/gen/android/
 ## Roadmap
 
 1. **Selection hint**: select something with a date and a small "Add?" bubble appears over the tray icon, no shortcut needed.
-2. **Outlook / Microsoft 365 two-way sync**, the same way as Google.
-3. **Repeating events made in Google** inside the SMAC calendar (today SMAC skips those; its own repeating events sync as single events).
-4. **More languages** as optional packs (chrono-node already has French, Spanish, Dutch, Italian, Portuguese, Swedish and more; each needs its cue words and tests before it's offered).
-5. Drag to move or resize events, month view, several events from one paste, a setting to change the shortcut, start with the OS.
+2. **Verify the Google app**, so the "unverified" screen and the 100-user limit go away.
+3. **More languages** as optional packs (chrono-node already has French, Spanish, Dutch, Italian, Portuguese, Swedish and more; each needs its cue words and tests before it's offered).
+4. Drag to move or resize events, month view, several events from one paste, a setting to change the shortcut, start with the OS.
 
 On macOS SMAC needs the Accessibility permission to copy your selection. On Linux under Wayland, global shortcuts depend on the desktop environment.

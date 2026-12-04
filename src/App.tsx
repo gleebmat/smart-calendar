@@ -11,7 +11,7 @@ import { fromIcs, toIcs } from './lib/ics';
 import type { CalendarEvent } from './lib/model';
 import { isTauri, QUICK_ADD_KEYS } from './lib/platform';
 import { onEventsChanged, store } from './lib/store';
-import { startGoogleSync } from './lib/google';
+import { startAccountSync } from './lib/accounts';
 import { loadSubscriptions, SYNC_EVERY_MS, syncAll } from './lib/subscriptions';
 import { applyTheme, initialTheme } from './lib/theme';
 import type { Theme } from './lib/theme';
@@ -63,14 +63,14 @@ export function CalendarApp() {
     return () => clearInterval(t);
   }, []);
 
-  // Google Calendar (two-way): on start, every five minutes and right after changes. A failure is
-  // shown once, not every five minutes; the Calendars dialog keeps the details.
+  // Signed-in accounts (Google, Microsoft, Apple): SMAC's calendar and the account calendars stay in
+  // step. A failure is shown once, not on every retry; the Calendars dialog keeps the details.
   useEffect(() => {
     let lastShown = '';
-    return startGoogleSync((message) => {
+    return startAccountSync((message) => {
       if (message === lastShown) return;
       lastShown = message;
-      setToast(`Google sync: ${message}`);
+      setToast(`Sync: ${message}`);
     });
   }, []);
 
@@ -321,9 +321,9 @@ export function CalendarApp() {
                     setCalendarsOpen(true);
                   }}
                 >
-                  <Icon name="sync" /> Google &amp; Outlook calendars…
+                  <Icon name="sync" /> Calendars &amp; accounts…
                 </button>
-                <div className="menu-note">.ics files work with Google, Outlook and Apple Calendar.</div>
+                <div className="menu-note">Connect Google, Outlook or iCloud, or use .ics files.</div>
               </div>
             )}
           </div>
@@ -348,6 +348,10 @@ export function CalendarApp() {
           onOpen={(ev) => {
             setDrawer(false);
             open({ existing: ev });
+          }}
+          onCalendars={() => {
+            setDrawer(false);
+            setCalendarsOpen(true);
           }}
         />
         <WeekView

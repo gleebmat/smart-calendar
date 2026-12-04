@@ -17,6 +17,8 @@ export interface EventStore {
   removeSeries(seriesId: string, from?: string): Promise<number>;
   /** Replaces everything that came from one source (a calendar subscription) with `drafts`. */
   replaceSource(source: string, drafts: EventDraft[]): Promise<number>;
+  /** Writes events exactly as given (their timestamps too) and removes others: what another device synced. */
+  applyRemote(put: CalendarEvent[], remove: string[]): Promise<void>;
 }
 
 const CHANGED = 'smac:events-changed';
@@ -95,6 +97,10 @@ class LocalStore implements EventStore {
     for (const d of drafts) list.push(stamp({ ...d, externalSource: source }));
     this.write(list);
     return drafts.length;
+  }
+  async applyRemote(put: CalendarEvent[], remove: string[]) {
+    const gone = new Set([...remove, ...put.map((e) => e.id)]);
+    this.write([...this.read().filter((e) => !gone.has(e.id)), ...put]);
   }
 }
 
@@ -253,6 +259,20 @@ class SqliteStore implements EventStore {
     }
     await announce();
     return drafts.length;
+  }
+  async applyRemote(put: CalendarEvent[], remove: string[]) {
+    if (!put.length && !remove.length) return;
+    const db = await this.db;
+    await db.execute('BEGIN');
+    try {
+      for (const id of remove) await db.execute('DELETE FROM events WHERE id = $1', [id]);
+      for (const e of put) await this.upsert(e);
+      await db.execute('COMMIT');
+    } catch (e) {
+      await db.execute('ROLLBACK');
+      throw e;
+    }
+    await announce();
   }
 }
 

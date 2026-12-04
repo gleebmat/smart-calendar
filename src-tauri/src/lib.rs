@@ -9,7 +9,7 @@ use tauri::State;
 
 #[cfg(desktop)]
 mod desktop;
-mod google;
+mod accounts;
 #[cfg(desktop)]
 mod selection;
 
@@ -78,11 +78,16 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             take_capture,
             fetch_ics,
-            google::google_status,
-            google::google_set_client,
-            google::google_sign_in,
-            google::google_sign_out,
-            google::google_api,
+            accounts::account_status,
+            accounts::account_set_client,
+            accounts::account_sign_in,
+            accounts::account_sign_out,
+            accounts::account_api,
+            accounts::apple_status,
+            accounts::apple_sign_in,
+            accounts::apple_sign_out,
+            accounts::apple_caldav,
+            accounts::open_help,
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {
