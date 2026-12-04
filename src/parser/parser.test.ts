@@ -322,4 +322,12 @@ describe('spoken times, parts of the day and word orders', () => {
     expectEvent('Interview at Siemens in Munich on Dec 8 at 2:30pm', { title: 'Interview', start: '2026-12-08 14:30', location: 'Siemens, Munich' });
     expectEvent('Deadline: Friday 12:00', { title: 'Deadline', start: '2026-12-04 12:00', kind: 'deadline' });
   });
+
+  it('places before or after the time, and listing style', () => {
+    expectEvent('At Café Luna tomorrow 7pm: dinner with Sara', { title: 'Dinner with Sara', start: '2026-12-04 19:00', location: 'Café Luna' });
+    expectEvent("Friday 1pm lunch at Nando's with Tom", { title: 'Lunch with Tom', start: '2026-12-04 13:00', location: "Nando's" });
+    expectEvent('Im Büro am Montag um 9 Teamrunde', { title: 'Teamrunde', start: '2026-12-07 09:00', location: 'Büro' });
+    expectEvent('Morgen 19 Uhr Kino mit Lisa im Cinemaxx', { title: 'Kino mit Lisa', start: '2026-12-04 19:00', location: 'Cinemaxx' });
+    expectEvent('Concert, Olympiahalle, 20.12., 19:30', { title: 'Concert', start: '2026-12-20 19:30', location: 'Olympiahalle' });
+  });
 });

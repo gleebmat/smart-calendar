@@ -235,6 +235,13 @@ export function parseEvent(input: string, options: ParseOptions = {}): ParsedEve
   if (kind === 'event' && !title && ordered.some((p) => p.deadlineNouns.test(text))) kind = 'deadline';
   // "tomorrow at Starbucks with Anna at 4": the place took the noun, "with Anna" alone is no title.
   if (place && /^(?:with|mit)\s+\S/i.test(title)) title = (lang?.code === 'de' ? 'Treffen ' : 'Meeting ') + title.charAt(0).toLowerCase() + title.slice(1);
+  // Listing style, "Concert, Olympiahalle, 20.12., 19:30": what, then where. Marked low so the card asks.
+  const listed = !place && !titleLabel ? /^([^,]{2,40}),\s+(\p{Lu}[\p{L}\p{N}'’.\- ]{1,40})$/u.exec(title) : null;
+  if (listed && !/^(?:with|mit)\s/i.test(listed[2])) {
+    const at = text.lastIndexOf(listed[2]);
+    title = listed[1].trim();
+    place = { value: listed[2].trim(), cut: [at, at + listed[2].length], confidence: 'low' };
+  }
   if (!title) {
     title = fallbackTitle(kind, lang);
     titleConfidence = 'low';

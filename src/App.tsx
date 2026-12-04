@@ -150,16 +150,28 @@ export function CalendarApp() {
 
   // Android: text chosen with "SMAC" in another app's selection menu (or shared to SMAC) opens the card.
   // MainActivity.kt keeps the text and exposes it as window.SmacAndroid.takeShared().
+  // On a cold start the text can arrive a moment after the page, so it also looks again for a few seconds
+  // and whenever SMAC comes back to the front.
   useEffect(() => {
-    const bridge = (window as unknown as { SmacAndroid?: { takeShared(): string | null } }).SmacAndroid;
-    if (!bridge) return;
     const take = () => {
-      const text = bridge.takeShared();
+      const bridge = (window as unknown as { SmacAndroid?: { takeShared(): string | null } }).SmacAndroid;
+      const text = bridge?.takeShared();
       if (text?.trim()) open({ initialText: text });
     };
     take();
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      take();
+      if (++tries >= 12) window.clearInterval(timer);
+    }, 400);
+    const onVisible = () => document.visibilityState === 'visible' && take();
     window.addEventListener('smac:shared', take);
-    return () => window.removeEventListener('smac:shared', take);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('smac:shared', take);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -260,7 +272,7 @@ export function CalendarApp() {
 
         <button className="capture-bar" onClick={() => open({})}>
           <Icon name="spark" />
-          <span>Type, paste or select anything with a date…</span>
+          <span>{phone ? "Type or paste an event…" : "Type, paste or select anything with a date…"}</span>
           <span className="keys">
             <kbd title="Press / anywhere in SMAC">/</kbd>
             <kbd>{QUICK_ADD_KEYS[0]}</kbd>
