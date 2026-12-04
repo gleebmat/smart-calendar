@@ -28,3 +28,4 @@ dist-ssr
 
 # TypeScript build info
 *.tsbuildinfo
+builds/
