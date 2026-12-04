@@ -94,9 +94,11 @@ jobs:
         with: { workspaces: src-tauri }
       - run: npm ci
       - name: Build APK
-        env:
-          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
-        run: npx tauri android build --apk --target aarch64 armv7 x86_64 --ci
+        # ANDROID_HOME is set by the runner's shell, not the workflow's env context, so build the path here.
+        run: |
+          export NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          ls "$NDK_HOME/source.properties"
+          npx tauri android build --apk --target aarch64 armv7 x86_64 --ci
       - name: Rename
         run: cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk SMAC-android.apk
       - uses: actions/upload-artifact@v4
