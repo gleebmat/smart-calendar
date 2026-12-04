@@ -29,3 +29,7 @@ dist-ssr
 # TypeScript build info
 *.tsbuildinfo
 builds/
+
+# Sign-in clients for local builds (never commit)
+src-tauri/oauth/
+client_secret*.json

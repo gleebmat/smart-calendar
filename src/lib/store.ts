@@ -27,11 +27,14 @@ const CHANGED = 'smac:events-changed';
 
 function stamp(draft: EventDraft, existing?: CalendarEvent): CalendarEvent {
   const now = new Date().toISOString();
+  // An edit is always newer than what it changes, even when another device's clock ran ahead and
+  // stamped that version "in the future"; otherwise the sync would keep the older text.
+  const after = existing && existing.updatedAt >= now ? new Date(new Date(existing.updatedAt).getTime() + 1).toISOString() : now;
   return {
     ...draft,
     id: draft.id ?? newId(),
     createdAt: existing?.createdAt ?? now,
-    updatedAt: now,
+    updatedAt: after,
   } as CalendarEvent;
 }
 
@@ -166,8 +169,27 @@ const fromRow = (r: Row): CalendarEvent => ({
   repeatLabel: r.repeat_label ?? undefined,
 });
 
+/**
+ * SQLite through tauri-plugin-sql. The plugin runs each call on any free connection of a pool, so a
+ * BEGIN ... COMMIT spread over several calls can hold a lock on one connection while the next
+ * statement waits on another ("database is locked"). So: no multi-call transactions. Batches are
+ * written as multi-row statements (each one atomic), and every write goes through one queue so two
+ * writes never interleave.
+ */
+const COLUMNS = `id, title, start, end, all_day, kind, location, description, color, source,
+  created_at, updated_at, external_id, external_source, series_id, repeat_label`;
+const ROWS_PER_STATEMENT = 50; // 16 values a row, far below SQLite's limit on bound values
+
+const values = (ev: CalendarEvent) => [
+  ev.id, ev.title, ev.start, ev.end, ev.allDay ? 1 : 0, ev.kind, ev.location, ev.description, ev.color,
+  ev.source, ev.createdAt, ev.updatedAt, ev.externalId ?? null, ev.externalSource ?? null, ev.seriesId ?? null,
+  ev.repeatLabel ?? null,
+];
+const marks = (n: number) => Array.from({ length: n }, (_, k) => `$${k + 1}`).join(', ');
+
 class SqliteStore implements EventStore {
   private db: Promise<import('@tauri-apps/plugin-sql').default>;
+  private queue: Promise<unknown> = Promise.resolve();
   constructor() {
     this.db = (async () => {
       const { default: Database } = await import('@tauri-apps/plugin-sql');
@@ -175,104 +197,109 @@ class SqliteStore implements EventStore {
       for (const stmt of SCHEMA.split(';').map((s) => s.trim()).filter(Boolean)) await db.execute(stmt);
       for (const stmt of MIGRATIONS) await db.execute(stmt).catch(() => undefined);
       await db.execute('CREATE INDEX IF NOT EXISTS events_series ON events(series_id)');
+      await db.execute('CREATE INDEX IF NOT EXISTS events_external ON events(external_source)');
       return db;
     })();
+  }
+  /** Runs writes one after another, in the order they were asked for. */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(fn, fn);
+    this.queue = run.catch(() => undefined);
+    return run;
   }
   async all() {
     const db = await this.db;
     const rows = await db.select<Row[]>('SELECT * FROM events ORDER BY start');
     return rows.map(fromRow);
   }
-  private async upsert(ev: CalendarEvent, ignoreDuplicates = false) {
+  /** Inserts (or replaces) events, many per statement. Returns how many rows changed. */
+  private async write(evs: CalendarEvent[], ignoreDuplicates = false) {
     const db = await this.db;
     const verb = ignoreDuplicates ? 'INSERT OR IGNORE' : 'INSERT OR REPLACE';
-    const res = await db.execute(
-      `${verb} INTO events (id, title, start, end, all_day, kind, location, description, color, source,
-        created_at, updated_at, external_id, external_source, series_id, repeat_label)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
-      [
-        ev.id, ev.title, ev.start, ev.end, ev.allDay ? 1 : 0, ev.kind, ev.location, ev.description, ev.color,
-        ev.source, ev.createdAt, ev.updatedAt, ev.externalId ?? null, ev.externalSource ?? null, ev.seriesId ?? null,
-        ev.repeatLabel ?? null,
-      ],
-    );
-    return res.rowsAffected;
-  }
-  async save(draft: EventDraft) {
-    const db = await this.db;
-    let existing: CalendarEvent | undefined;
-    if (draft.id) {
-      const rows = await db.select<Row[]>('SELECT * FROM events WHERE id = $1', [draft.id]);
-      existing = rows[0] && fromRow(rows[0]);
+    let changed = 0;
+    for (let i = 0; i < evs.length; i += ROWS_PER_STATEMENT) {
+      const chunk = evs.slice(i, i + ROWS_PER_STATEMENT);
+      const rows = chunk.map((_, r) => `(${Array.from({ length: 16 }, (_, c) => `$${r * 16 + c + 1}`).join(', ')})`).join(', ');
+      const res = await db.execute(`${verb} INTO events (${COLUMNS}) VALUES ${rows}`, chunk.flatMap(values));
+      changed += res.rowsAffected;
     }
-    const ev = stamp(draft, existing);
-    await this.upsert(ev);
-    await announce();
-    return ev;
+    return changed;
   }
-  async saveMany(drafts: EventDraft[]) {
-    let added = 0;
-    for (const d of drafts) added += (await this.upsert(stamp(d), true)) > 0 ? 1 : 0;
-    await announce();
-    return added;
-  }
-  async remove(id: string) {
+  private async dropIds(ids: string[]) {
     const db = await this.db;
-    await db.execute('DELETE FROM events WHERE id = $1', [id]);
-    await announce();
-  }
-  async putMany(drafts: EventDraft[]) {
-    const db = await this.db;
-    await db.execute('BEGIN');
-    try {
-      for (const d of drafts) {
-        const old = d.id ? await db.select<Row[]>('SELECT * FROM events WHERE id = $1', [d.id]) : [];
-        await this.upsert(stamp(d, old[0] && fromRow(old[0])));
-      }
-      await db.execute('COMMIT');
-    } catch (e) {
-      await db.execute('ROLLBACK');
-      throw e;
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      await db.execute(`DELETE FROM events WHERE id IN (${marks(chunk.length)})`, chunk);
     }
-    await announce();
-    return drafts.length;
   }
-  async removeSeries(seriesId: string, from?: string) {
+  private async byIds(ids: string[]) {
     const db = await this.db;
-    const res = from
-      ? await db.execute('DELETE FROM events WHERE series_id = $1 AND start >= $2', [seriesId, from])
-      : await db.execute('DELETE FROM events WHERE series_id = $1', [seriesId]);
-    await announce();
-    return res.rowsAffected;
+    const out = new Map<string, CalendarEvent>();
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      const rows = await db.select<Row[]>(`SELECT * FROM events WHERE id IN (${marks(chunk.length)})`, chunk);
+      for (const r of rows) out.set(r.id, fromRow(r));
+    }
+    return out;
   }
-  async replaceSource(source: string, drafts: EventDraft[]) {
-    const db = await this.db;
-    // One transaction: the calendar never shows the subscription half gone.
-    await db.execute('BEGIN');
-    try {
+  save(draft: EventDraft) {
+    return this.serial(async () => {
+      const existing = draft.id ? (await this.byIds([draft.id])).get(draft.id) : undefined;
+      const ev = stamp(draft, existing);
+      await this.write([ev]);
+      await announce();
+      return ev;
+    });
+  }
+  saveMany(drafts: EventDraft[]) {
+    return this.serial(async () => {
+      // INSERT OR IGNORE: only rows that were new count as added.
+      const added = await this.write(drafts.map((d) => stamp(d)), true);
+      await announce();
+      return added;
+    });
+  }
+  remove(id: string) {
+    return this.serial(async () => {
+      await this.dropIds([id]);
+      await announce();
+    });
+  }
+  putMany(drafts: EventDraft[]) {
+    return this.serial(async () => {
+      const old = await this.byIds(drafts.flatMap((d) => (d.id ? [d.id] : [])));
+      await this.write(drafts.map((d) => stamp(d, d.id ? old.get(d.id) : undefined)));
+      await announce();
+      return drafts.length;
+    });
+  }
+  removeSeries(seriesId: string, from?: string) {
+    return this.serial(async () => {
+      const db = await this.db;
+      const res = from
+        ? await db.execute('DELETE FROM events WHERE series_id = $1 AND start >= $2', [seriesId, from])
+        : await db.execute('DELETE FROM events WHERE series_id = $1', [seriesId]);
+      await announce();
+      return res.rowsAffected;
+    });
+  }
+  replaceSource(source: string, drafts: EventDraft[]) {
+    return this.serial(async () => {
+      const db = await this.db;
+      // Other windows only read again after announce(), so they never show the source half written.
       await db.execute('DELETE FROM events WHERE external_source = $1', [source]);
-      for (const d of drafts) await this.upsert(stamp({ ...d, externalSource: source }), true);
-      await db.execute('COMMIT');
-    } catch (e) {
-      await db.execute('ROLLBACK');
-      throw e;
-    }
-    await announce();
-    return drafts.length;
+      await this.write(drafts.map((d) => stamp({ ...d, externalSource: source })), true);
+      await announce();
+      return drafts.length;
+    });
   }
-  async applyRemote(put: CalendarEvent[], remove: string[]) {
-    if (!put.length && !remove.length) return;
-    const db = await this.db;
-    await db.execute('BEGIN');
-    try {
-      for (const id of remove) await db.execute('DELETE FROM events WHERE id = $1', [id]);
-      for (const e of put) await this.upsert(e);
-      await db.execute('COMMIT');
-    } catch (e) {
-      await db.execute('ROLLBACK');
-      throw e;
-    }
-    await announce();
+  applyRemote(put: CalendarEvent[], remove: string[]) {
+    if (!put.length && !remove.length) return Promise.resolve();
+    return this.serial(async () => {
+      await this.dropIds(remove);
+      await this.write(put);
+      await announce();
+    });
   }
 }
 
