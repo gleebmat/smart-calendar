@@ -175,6 +175,27 @@ export function CalendarApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Android's Back button closes what is open (card, calendars dialog, drawer) before leaving the app.
+  // MainActivity.kt calls window.smacBack() and only sends SMAC to the background when it returns false.
+  const backState = useRef({ modal: false, calendarsOpen: false, drawer: false });
+  useEffect(() => {
+    backState.current = { modal: !!modal, calendarsOpen, drawer };
+  });
+  useEffect(() => {
+    const w = window as unknown as { smacBack?: () => boolean };
+    w.smacBack = () => {
+      const s = backState.current;
+      if (s.modal) setModal(null);
+      else if (s.calendarsOpen) setCalendarsOpen(false);
+      else if (s.drawer) setDrawer(false);
+      else return false;
+      return true;
+    };
+    return () => {
+      delete w.smacBack;
+    };
+  }, []);
+
   // Pasting anywhere in the calendar opens the card with the pasted text.
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
