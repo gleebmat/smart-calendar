@@ -255,16 +255,17 @@ kbd, .kbd {
 
 /* An opened card: grows in place to show everything, above its neighbours. Read only. */
 .ev.expanded {
-  --lift: 0px; --scale: 1; --rx: 0deg; --ry: 0deg;
+  /* The same size as under the mouse: one smooth grow on hover, nothing after it. */
+  --lift: 0px; --scale: 1.03; --rx: 0deg; --ry: 0deg;
   z-index: 30; cursor: default; overflow: visible; gap: 6px; padding: 10px 12px 10px 14px;
   background: color-mix(in srgb, var(--c) 10%, var(--surface));
   box-shadow: inset 3px 0 0 var(--c), 0 0 0 1px color-mix(in srgb, var(--c) 45%, transparent),
     0 22px 44px -18px color-mix(in srgb, var(--c) 60%, transparent), 0 8px 18px -8px rgb(0 0 0 / 18%);
-  animation: open-card .12s var(--ease);
 }
 .ev.expanded::after { display: none; }
 .ev.expanded .ev-title { -webkit-line-clamp: unset; display: block; white-space: normal; font-size: 14.5px; }
-@keyframes open-card { from { transform: perspective(700px) scale(.96); opacity: .6; } }
+/* Cards that open beside their event only fade in: no scaling, so nothing jumps. */
+@keyframes open-card { from { opacity: 0; } }
 
 .ev-details { display: flex; flex-direction: column; gap: 6px; width: 100%; font-size: 13px; }
 .ev-details .row { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; line-height: 1.4; }
@@ -879,7 +880,6 @@ body.floating #root { display: block; height: auto; }
   .when-preview, .check { animation: fade .2s var(--ease); }
 
   /* The event card on hover grows out of the event. */
-  .chip-pop { transform-origin: top left; }
 
   /* The now line breathes, gently. */
   .now-line::before { animation: now-pulse 2.4s var(--ease) infinite; }

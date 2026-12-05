@@ -3789,7 +3789,7 @@ dependencies = [
 
 [[package]]
 name = "smart-calendar"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "arboard",
  "base64 0.22.1",
