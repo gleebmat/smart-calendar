@@ -236,6 +236,9 @@ export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, on
   );
 }
 
+/** Pixels kept free on the left of each day, so a busy time can still be clicked or dragged over. */
+const FREE = 18;
+
 function DayColumn({
   day, index, flash, alignRight, placed, now, freshId, expanded, onToggle, onHoverIn, onHoverOut, onEdit, onSlot,
 }: {
@@ -373,8 +376,6 @@ function EventCard({
     const x = (e.clientX - r.left) / r.width;
     const y = (e.clientY - r.top) / r.height;
     const s = e.currentTarget.style;
-    s.setProperty('--ry', `${(x - 0.5) * 9}deg`);
-    s.setProperty('--rx', `${(0.5 - y) * 7}deg`);
     s.setProperty('--px', `${x * 100}%`);
     s.setProperty('--py', `${y * 100}%`);
   };
@@ -398,8 +399,9 @@ function EventCard({
     : {
         top: pct(p.top),
         height: `calc(${pct(height)} - ${gap}px)`,
-        left: `calc(${(p.col / p.cols) * 100}% + 3px)`,
-        width: `calc(${100 / p.cols}% - 6px)`,
+        // A free strip on the left of the day stays clickable, to add another event at a busy time.
+        left: `calc(${FREE}px + (100% - ${FREE}px) * ${p.col / p.cols} + 2px)`,
+        width: `calc((100% - ${FREE}px) / ${p.cols} - 4px)`,
       };
 
   return (
