@@ -33,6 +33,8 @@ export interface RepeatWords {
   weekdays: RegExp;
   weekly: RegExp;
   biweekly: RegExp;
+  /** "every 2 weeks on Friday", "alle zwei Wochen freitags": group 1 = the list of days. */
+  biweeklyOn: RegExp;
   monthly: RegExp;
   yearly: RegExp;
   /** "every (other) Monday and Thursday": group 1 = the "other" word, group 2 = the list of days. */
@@ -70,6 +72,17 @@ export interface ParsedEvent {
   repeat: Repeat | null;
   /** What the spans index: the normalised text (default) or the input as given (line-by-line typing). */
   spanBase?: 'normalized' | 'raw';
+  /** Line-by-line typing only: which line holds which field (0-based line numbers). */
+  lineRoles?: LineRoles;
+}
+
+/** Which line of text typed line by line holds which field. */
+export interface LineRoles {
+  title: number;
+  /** The line read as the time, or null when there is none. */
+  when: number | null;
+  location: number | null;
+  notes: number[];
 }
 
 /**

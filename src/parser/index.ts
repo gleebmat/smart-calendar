@@ -13,10 +13,11 @@ import { words } from './packs/common';
 import { alignStart, detectRepeat, periodEnd, type FoundRepeat } from './repeat';
 import type { Confidence, EventKind, LanguagePack, ParsedEvent, Repeat, Span } from './types';
 
-export type { Confidence, EventKind, LanguagePack, ParsedEvent, Repeat, Span, SpanRole } from './types';
+export type { Confidence, EventKind, LanguagePack, LineRoles, ParsedEvent, Repeat, Span, SpanRole } from './types';
 export { occurrences } from './repeat';
 import { hasLines, parseByLines } from './lines';
 export { hasLines };
+export { whenToText, withLine, type LineField, type WhenValue } from './lineEdit';
 
 /** Reads text typed line by line with Shift+Enter: title, when, where, notes (see lines.ts). */
 export function parseLines(input: string, options: ParseOptions = {}): ParsedEvent {
@@ -392,6 +393,17 @@ function maskForChrono(text: string, blocked: Range[], packs: LanguagePack[]): s
   let out = text
     .replace(PART_OF_DAY, (m, prev: string) => (DAY_WORDS.has(prev.toLowerCase()) ? m : '#'.repeat(m.length)))
     .replace(ONE_ON_ONE, '###')
+    // "Di. 8. Dez.": chrono takes the dot after a German weekday for the end of a sentence.
+    .replace(/(?<![\p{L}])(Mo|Di|Mi|Do|Fr|Sa|So)\.(?=\s*\d)/gu, '$1 ')
+    // "8. Dez 14 Uhr": chrono reads "Dez 14" as the year 2014, but "Dez 14h" as 14:00 (same length).
+    .replace(
+      /(?<=(?:jan|feb|mär|mrz|apr|mai|jun|jul|aug|sep|sept|okt|nov|dez)[\p{L}]*\.? )(\d{1,2})(\s*)uhr(?![\p{L}])/giu,
+      (_m: string, h: string, sp: string) => `${' '.repeat(sp.length + 2)}${h}h`,
+    )
+    // "from 8 Dec 22:00": chrono reads "from 8" as 8 o'clock. Before a date, "from" says nothing.
+    .replace(new RegExp(`(?<![\\p{L}])from(?=\\s+\\d{1,2}(?:st|nd|rd|th)?\\.?\\s+(?:${MONTH_WORD})(?![\\p{L}]))`, 'giu'), '    ')
+    .replace(TIME_THEN_DATE,(_m: string, a: string, w: string, b: string) => a + ';'.repeat(w.length) + b)
+    .replace(DATE_DASH_DATE, (_m: string, a: string, w: string, b: string) => a + ';'.repeat(w.length) + b)
     .replace(TIME_THEN_MONTH, '$1;')
     // "um 3 am Freitag", "10:15–11:45 am 15.": German "am" (on) before a day, never a.m.
     .replace(/(?<=\d) (?=am\s+(?:\d{1,2}\.|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|wochenende|nächste|kommende|ersten|letzten)(?![\p{L}]))/giu, ';')
@@ -406,6 +418,24 @@ function maskForChrono(text: string, blocked: Range[], packs: LanguagePack[]): s
   for (const [a, b] of blocked) out = out.slice(0, a) + '#'.repeat(b - a) + out.slice(b);
   return out;
 }
+
+/** What stands between the start and the end of a range: "–", "to", "bis". */
+const RANGE_JOIN = /^\s*(?:[–—-]|to|till|until|through|thru|bis(?:\s+(?:zum|am))?)\s*$/iu;
+const MONTH_WORD =
+  'jan|feb|mar|mär|apr|may|mai|jun|jul|aug|sep|oct|okt|nov|dec|dez|january|february|march|april|june|july|august|september|october|november|december|januar|februar|märz|juni|juli|oktober|dezember';
+/**
+ * "22:00 – 9 Dec 01:00", "22:00 bis 9. Dez": chrono reads "22:00 – 9" as a range of hours. When a
+ * date follows, the joining word becomes a separator; resolveWhen pairs the two finds again.
+ */
+const TIME_THEN_DATE = new RegExp(
+  `(?<=\\d[:.]\\d{2}(?:\\s*(?:uhr|h|am|pm))?)(\\s*)([–—-]|to|till|until|bis)(\\s*)(?=(?:(?:mon|tue|wed|thu|fri|sat|sun|mo|di|mi|do|fr|sa|so)[\\p{L}]*\\.?,?\\s+)?\\d{1,2}(?:\\.\\s*\\d{1,2}\\.|\\.?\\s*(?:${MONTH_WORD})(?![\\p{L}])))`,
+  'giu',
+);
+/** "Di 8. Dez – Do 10. Dez": chrono's German misses a dash between two full dates. */
+const DATE_DASH_DATE = new RegExp(
+  `(?<=\\d\\.?\\s*(?:${MONTH_WORD})\\.?(?:\\s+\\d{4})?)(\\s+)([–—])(\\s+)(?=(?:(?:mo|di|mi|do|fr|sa|so)\\.?\\s+)?\\d{1,2}\\.\\s*(?:${MONTH_WORD}))`,
+  'giu',
+);
 
 /** "now" is a date to chrono, but in "Tickets on sale now!" it never means the event. */
 const NOT_A_DATE = /^(?:right\s+)?now$|^jetzt$|^sofort$|^gerade$/i;
@@ -605,9 +635,29 @@ function resolveWhen(
     }
   }
 
+  // "8 Dec 22:00 – 9 Dec 01:00", "Di 8. Dez – Do 10. Dez": the end is a find of its own, right after
+  // a dash, "to" or "bis" (maskForChrono keeps chrono from reading the second day as an hour).
+  const last = timeHit ?? primary;
+  const endHit = hits.find(
+    (h) =>
+      !used.includes(h) &&
+      h.start > last.end &&
+      dateKnown(h.r.start) &&
+      RANGE_JOIN.test(text.slice(last.end, h.start)) &&
+      (allDay ? !timeKnown(h.r.start) : timeKnown(h.r.start)),
+  );
+
   let end: Date | null = null;
   const e = timeHit?.r.end;
-  if (timeHit && e && timeKnown(e)) {
+  if (endHit && !(timeHit && e && timeKnown(e) && dateKnown(e)) && endHit.r.start.date() > start) {
+    end = allDay ? startOfDay(endHit.r.start.date()) : endHit.r.start.date();
+    // "22:00 – 9 Dec 3:00": a bare 3:00 after an evening start is the night, not the afternoon.
+    const night = new Date(end.getTime() - 12 * 3_600_000);
+    if (!allDay && !/\d\s*(?:am|pm|a\.m\.|p\.m\.)/i.test(endHit.r.text) && end.getHours() >= 13 && end.getHours() <= 19 && night > start && /(?<!\d)\d:\d{2}|(?<!\d)\d\s*(?:uhr|h)/i.test(endHit.r.text)) {
+      end = night;
+    }
+    used.push(endHit);
+  } else if (timeHit && e && timeKnown(e)) {
     // "14:00-15:30" keeps the day; "Dec 5 22:00 - Dec 6 02:00" carries its own.
     const sameDay = !dateKnown(e) || e.date().toDateString() === timeHit.r.start.date().toDateString();
     end = sameDay ? withTime(start, e.date()) : e.date();
@@ -682,7 +732,7 @@ const MEETING_URL =
   /(?<![\w@./-])(?:https?:\/\/\S*|(?:[\w-]+\.)*)(?:zoom\.us|teams\.microsoft\.com|teams\.live\.com|meet\.google\.com|webex\.com|whereby\.com|meet\.jit\.si)(?:\/\S*)?/gi;
 /** Words that make a bare name a venue: "Sportplatz Nord", "FitX Gym", "Hotel Adlon". */
 const VENUE =
-  /(?:platz|halle|saal|stadion|arena|park|bahnhof|kirche|schule|mensa|büro|zentrum|center|centre|bibliothek|library|campus|café|cafe|bar|restaurant|hotel|gym|studio|club|klinik|clinic|praxis)(?![\p{L}])|(?<![\p{L}])(?:café|cafe|bar|restaurant|hotel|gym|studio|club|klinik|clinic|praxis|stadion|park|kino|cinema|theater|theatre|museum)(?![\p{L}])/iu;
+  /(?:platz|halle|saal|stadion|arena|park|bahnhof|kirche|schule|mensa|büro|zentrum|center|centre|bibliothek|library|campus|café|cafe|bar|restaurant|hotel|gym|studio|club|klinik|clinic|praxis)(?![\p{L}])|(?<![\p{L}])(?:café|cafe|bar|restaurant|hotel|gym|studio|club|klinik|clinic|praxis|stadion|park|kino|cinema|theater|theatre|museum|aula|turnhalle|sporthalle|hörsaal|kantine)(?![\p{L}])/iu;
 /** "Lecture Hall A", "Hörsaal B": a hall named by one capital letter (case matters, so no /i). */
 const HALL = /(?<![\p{L}\d])(?:[Ll]ecture [Hh]all|[Hh]örsaal|Hall|Saal|Aula)[ ]+[A-Z](?![\p{L}\d])/gu;
 const PLACE_TAIL = /(?:[ ]+(?:of|de|du|am|an|der|des|von|und|the|&))+$/u;

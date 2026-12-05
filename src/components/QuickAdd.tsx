@@ -2,11 +2,15 @@
  * The quick-add card: the selected text on top, coloured by which field each part went into,
  * and the fields below, already filled. Enter saves. Editing the text re-fills every field you
  * have not touched yourself; a field you edited is never overwritten.
+ *
+ * Typed line by line (Shift+Enter), text and fields stay one: the newest edit wins either way. A
+ * changed line refills its field even if you edited that field before, and a field changed below is
+ * written back into its line.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { hasLines, normalize, occurrences, parseEvent, parseLines, parseWhen } from '../parser';
-import type { EventKind, Repeat, Span, SpanRole } from '../parser';
+import { hasLines, normalize, occurrences, parseEvent, parseLines, parseWhen, whenToText, withLine } from '../parser';
+import type { EventKind, LineField, ParsedEvent, Repeat, Span, SpanRole } from '../parser';
 import { addMinutes, defaultStart, formatWhen, nudgeWhen, startOfDay } from '../lib/dates';
 import type { CalendarEvent, ColorKey, EventDraft } from '../lib/model';
 import { COLOR_KEYS, COLORS, autoColor, newId } from '../lib/model';
@@ -90,11 +94,37 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
     };
   }, []);
 
+  // Line by line, a field changed below is written into its line (see lineEdit.ts). The reading of
+  // that new text then only becomes the reference for the next edit; it changes no field.
+  const fromField = useRef(false);
+  function writeLine(field: LineField, value: string) {
+    const roles = parsed.lineRoles;
+    if (!byLines || !roles) return;
+    const next = withLine(source, roles, field, value);
+    if (next === source) return;
+    fromField.current = true;
+    setSource(next);
+  }
+  function writeWhen(v: { start: Date | null; end: Date | null; allDay: boolean; kind: EventKind; repeat: Repeat | null }) {
+    if (v.start) writeLine('when', whenToText({ ...v, start: v.start }, parsed.lang, new Date()));
+  }
+
   // Re-fill untouched fields whenever the source text changes.
   const firstRun = useRef(true);
+  const previous = useRef<ParsedEvent>(parsed);
   useEffect(() => {
+    const before = previous.current;
+    previous.current = parsed;
     if (firstRun.current) {
       firstRun.current = false;
+      return;
+    }
+    if (fromField.current) {
+      fromField.current = false;
+      return;
+    }
+    if (parsed.lineRoles && before.lineRoles) {
+      followLines(before);
       return;
     }
     const next = fromParsed(parsed, slot);
@@ -151,8 +181,56 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
         ),
       );
 
+  /**
+   * Line by line, the newest edit wins: every field whose line now says something else takes the new
+   * reading, even one edited by hand before. Fields whose lines didn't change keep what they have.
+   */
+  function followLines(before: ParsedEvent) {
+    const next = fromParsed(parsed, slot);
+    const changed: Field[] = [];
+    const ms = (d: Date | null) => d?.getTime() ?? null;
+    let nextTitle = title;
+    let nextKind = kind;
+    if (parsed.title !== before.title) {
+      setTitle(next.title);
+      nextTitle = next.title;
+      changed.push('title');
+    }
+    if (parsed.kind !== before.kind) {
+      setKind(next.kind);
+      nextKind = next.kind;
+      changed.push('kind');
+    }
+    if (ms(parsed.start) !== ms(before.start) || ms(parsed.end) !== ms(before.end) || parsed.allDay !== before.allDay) {
+      setStart(next.start);
+      setEnd(nextKind === 'deadline' ? next.start : next.end);
+      setAllDay(next.allDay);
+      setWhenText(null);
+      setWhenBad(false);
+      setMissingWhen(false);
+      changed.push('when');
+    }
+    if (parsed.location !== before.location) {
+      setLocation(next.location);
+      changed.push('location');
+    }
+    if (parsed.description !== before.description) {
+      setDescription(next.description);
+      changed.push('description');
+    }
+    if (!series && JSON.stringify(parsed.repeat) !== JSON.stringify(before.repeat)) {
+      setRepeat(parsed.repeat);
+      changed.push('repeat');
+    }
+    if ((changed.includes('title') || changed.includes('kind')) && !touched.has('color')) setColor(autoColor(nextTitle, nextKind));
+    if (changed.length) setTouched((t) => new Set([...t].filter((f) => !changed.includes(f))));
+  }
+
   function onWhenInput(v: string) {
     touch('when');
+    // Into the line as typed; a deadline's line keeps saying it is one.
+    const due = kind === 'deadline' && v.trim() && !/^\s*(?:due|deadline|by|until|bis|fällig|abgabe)(?![\p{L}])/iu.test(v);
+    writeLine('when', due ? `${parsed.lang === 'de' ? 'fällig' : 'due'} ${v.trim()}` : v);
     setWhenText(v);
     setMissingWhen(false);
     const r = parseWhen(v, start);
@@ -174,6 +252,7 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
     setStart(s);
     setAllDay(isAllDay);
     setEnd(kind === 'deadline' ? s : e);
+    writeWhen({ start: s, end: kind === 'deadline' ? s : e, allDay: isAllDay, kind, repeat });
   }
 
   function setKindTo(k: EventKind) {
@@ -181,8 +260,11 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
     setKind(k);
     if (!touched.has('color')) setColor(autoColor(title, k));
     if (!start) return;
-    if (k === 'deadline') setEnd(start);
-    else if (!allDay && (!end || end.getTime() === start.getTime())) setEnd(addMinutes(start, 60));
+    let e = end;
+    if (k === 'deadline') e = start;
+    else if (!allDay && (!end || end.getTime() === start.getTime())) e = addMinutes(start, 60);
+    setEnd(e);
+    writeWhen({ start, end: e, allDay, kind: k, repeat });
   }
 
   function setAllDayTo(v: boolean) {
@@ -193,11 +275,13 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
     if (v) {
       setStart(startOfDay(start));
       setEnd(startOfDay(end ?? start));
+      writeWhen({ start: startOfDay(start), end: startOfDay(end ?? start), allDay: true, kind, repeat });
     } else {
       const s = new Date(start);
       s.setHours(9, 0, 0, 0);
       setStart(s);
       setEnd(kind === 'deadline' ? s : addMinutes(s, 60));
+      writeWhen({ start: s, end: kind === 'deadline' ? s : addMinutes(s, 60), allDay: false, kind, repeat });
     }
   }
 
@@ -362,6 +446,7 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             onChange={(v) => {
               touch('title');
               setTitle(v);
+              writeLine('title', v);
               if (!touched.has('color')) setColor(autoColor(v, kind));
             }}
           />
@@ -441,6 +526,7 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             onChange={(v) => {
               touch('location');
               setLocation(v);
+              writeLine('location', v);
             }}
           />
           {lowFields.has('location') && <span className="check">check</span>}
@@ -495,6 +581,7 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             onChange={(r) => {
               touch('repeat');
               setRepeat(r);
+              writeWhen({ start, end, allDay, kind, repeat: r });
             }}
           />
         )}
@@ -509,6 +596,7 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             onChange={(e) => {
               touch('description');
               setDescription(e.target.value);
+              writeLine('notes', e.target.value);
             }}
           />
         </label>

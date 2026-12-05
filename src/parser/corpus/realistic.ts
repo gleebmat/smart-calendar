@@ -179,6 +179,16 @@ Ort: Bürgeramt Mitte, Karl-Marx-Allee 31`,
     { end: '2026-12-09 17:20', location: 'Bürgeramt Mitte, Karl-Marx-Allee 31' },
   ),
   de('Geburtstag Oma 27.1.', 'Geburtstag Oma', '2027-01-27 00:00', { allDay: true }),
+  // ---------------------------------------------------------------- ranges over two dates, German dots
+  e('Party 8 Dec 22:00 – 9 Dec 01:00', 'Party', '2026-12-08 22:00', { end: '2026-12-09 01:00' }),
+  e('Hackathon from 8 Dec 22:00 to 9 Dec 01:00', 'Hackathon', '2026-12-08 22:00', { end: '2026-12-09 01:00' }),
+  e('Berlin trip Fri 9:00 - Sun 18:00', 'Berlin trip', '2026-12-04 09:00', { end: '2026-12-06 18:00' }),
+  e('Conference Tue 8 Dec – Thu 10 Dec', 'Conference', '2026-12-08 00:00', { end: '2026-12-10 00:00', allDay: true }),
+  de('Party 8. Dez 22:00 – 9. Dez 3:00', 'Party', '2026-12-08 22:00', { end: '2026-12-09 03:00' }),
+  de('Nachtschicht 8.12. 22:00 – 9.12. 06:00', 'Nachtschicht', '2026-12-08 22:00', { end: '2026-12-09 06:00' }),
+  de('Messe Di 8. Dez – Do 10. Dez', 'Messe', '2026-12-08 00:00', { end: '2026-12-10 00:00', allDay: true }),
+  de('Zahnarzt Di. 8. Dez. 14 Uhr', 'Zahnarzt', '2026-12-08 14:00', { end: '2026-12-08 15:00' }),
+  de('Elternabend 8. Dez 19 Uhr Aula', 'Elternabend', '2026-12-08 19:00', { end: '2026-12-08 20:00', location: 'Aula' }),
 ];
 
 function de(...args: Parameters<typeof e>): Case {
