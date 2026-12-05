@@ -429,7 +429,6 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             <span className="title"><i />title</span>
             <span className="when"><i />when</span>
             <span className="location"><i />where</span>
-            {kind === 'deadline' && <span className="deadline"><i />deadline cue</span>}
             {byLines && <span className="lines-on">then notes</span>}
           </div>
       </>
@@ -613,7 +612,7 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
 
       <div className="qa-foot">
         <span className="hints">
-          <kbd>↵</kbd> save <kbd>Esc</kbd> close
+          <kbd>↵</kbd> save <kbd>Esc</kbd> close <kbd>↑</kbd><kbd>↓</kbd> fields <kbd>←</kbd><kbd>→</kbd> choose
         </span>
         <span className="spacer" />
         {existing && !(series && confirmDelete) && (
@@ -776,12 +775,22 @@ function paint(raw: string, spans: Span[], base: 'normalized' | 'raw' = 'normali
   }
   const roles: (SpanRole | null)[] = new Array(raw.length).fill(null);
   for (const s of spans) {
+    // A deadline word ("due", "bis") is part of the time: it is painted as the time, not on its own.
+    const role: SpanRole = s.role === 'deadline' ? 'when' : s.role;
     for (let j = s.start; j < s.end; j++) {
       const i = toRaw[j];
       if (i === undefined) continue;
       const cur = roles[i];
-      if (!cur || PRIORITY[s.role] > PRIORITY[cur]) roles[i] = s.role;
+      if (!cur || PRIORITY[role] > PRIORITY[cur]) roles[i] = role;
     }
+  }
+  // "due Friday": the spaces between two parts of the time belong to it, so it reads as one piece.
+  for (let i = 0; i < raw.length; i++) {
+    if (roles[i] || !/[ 	]/.test(raw[i])) continue;
+    let k = i;
+    while (k < raw.length && /[ 	]/.test(raw[k])) k++;
+    if (i > 0 && roles[i - 1] === 'when' && roles[k] === 'when') for (let j = i; j < k; j++) roles[j] = 'when';
+    i = k - 1;
   }
   const out: { text: string; role: SpanRole | null }[] = [];
   for (let i = 0; i < raw.length; i++) {
