@@ -879,3 +879,10 @@ body.floating #root { display: block; height: auto; }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
 @keyframes seg-on { 0% { transform: scale(.92); } 60% { transform: scale(1.04); } 100% { transform: scale(1); } }
 @keyframes now-pulse { 0%, 100% { box-shadow: 0 0 0 4px var(--brand-soft); } 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--brand) 10%, transparent); } }
+
+/* Five repeat choices don't fit a phone's width: they share it. */
+.repeat-field .seg { max-width: 100%; }
+@media (max-width: 640px) {
+  .repeat-field .seg { display: flex; width: 100%; }
+  .repeat-field .seg button { flex: 1 1 0; min-width: 0; justify-content: center; padding-inline: 4px; font-size: 12.5px; }
+}
