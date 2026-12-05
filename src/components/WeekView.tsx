@@ -65,17 +65,19 @@ export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, on
   // edits. With a finger: a tap opens the card, its Edit button edits. Esc or a click elsewhere closes.
   const [expanded, setExpanded] = useState<string | null>(null);
   const hoverTimer = useRef(0);
+  // Instant both ways: the card is there the moment the mouse is on the event, and gone the moment it
+  // leaves (unless it moves into the card itself).
   const hoverIn = (id: string, at?: { top: number; left: number }) => {
     window.clearTimeout(hoverTimer.current);
     if (expanded === id) return;
-    hoverTimer.current = window.setTimeout(() => {
-      if (at) setPopAt(at);
-      setExpanded(id);
-    }, expanded ? 60 : 280);
+    if (at) setPopAt(at);
+    setExpanded(id);
   };
-  const hoverOut = () => {
+  const hoverOut = (e?: React.PointerEvent) => {
     window.clearTimeout(hoverTimer.current);
-    hoverTimer.current = window.setTimeout(() => setExpanded(null), 180);
+    const to = e?.relatedTarget as Element | null;
+    if (to && typeof to.closest === 'function' && to.closest('.ev.expanded, .chip-pop, .chip-ev.open')) return;
+    setExpanded(null);
   };
   const hoverStay = () => window.clearTimeout(hoverTimer.current);
   useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
@@ -130,19 +132,34 @@ export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, on
               <div key={ev.id} className="chip-wrap">
                 <button
                   className={`chip-ev ${ev.id === freshId ? 'fresh' : ''} ${expanded === ev.id ? 'open' : ''}`}
+                  data-day={i}
+                  data-at={days[i].getTime()}
                   style={{ ['--c' as string]: colorOf(ev) }}
                   title={ev.title}
                   onPointerEnter={(e) => {
                     if (e.pointerType !== 'mouse' || e.buttons) return;
                     const r = e.currentTarget.getBoundingClientRect();
-                    hoverIn(ev.id, { top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - 280)) });
+                    hoverIn(ev.id, { top: r.bottom - 1, left: Math.max(8, Math.min(r.left, window.innerWidth - 280)) });
                   }}
-                  onPointerLeave={(e) => e.pointerType === 'mouse' && hoverOut()}
+                  onPointerLeave={(e) => e.pointerType === 'mouse' && hoverOut(e)}
                   onPointerDown={(e) => (pointer.current = e.pointerType)}
-                  onClick={(e) => {
-                    if (pointer.current === 'mouse') return edit(ev);
+                  onFocus={(e) => {
+                    // With the keyboard (arrows, Tab) the card shows as it would under the mouse.
+                    if (!e.currentTarget.matches(':focus-visible')) return;
                     const r = e.currentTarget.getBoundingClientRect();
-                    setPopAt({ top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - 280)) });
+                    hoverIn(ev.id, { top: r.bottom - 1, left: Math.max(8, Math.min(r.left, window.innerWidth - 280)) });
+                  }}
+                  onBlur={(e) => !(e.relatedTarget as Element | null)?.closest?.('.chip-pop') && expanded === ev.id && setExpanded(null)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      edit(ev);
+                    }
+                  }}
+                  onClick={(e) => {
+                    if (pointer.current === 'mouse' || e.detail === 0) return edit(ev);
+                    const r = e.currentTarget.getBoundingClientRect();
+                    setPopAt({ top: r.bottom - 1, left: Math.max(8, Math.min(r.left, window.innerWidth - 280)) });
                     toggle(ev.id);
                   }}
                 >
@@ -150,7 +167,7 @@ export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, on
                   {ev.title}
                 </button>
                 {expanded === ev.id && (
-                  <div className="chip-pop" style={{ ['--c' as string]: colorOf(ev), ...popAt }} onPointerEnter={hoverStay} onPointerLeave={(e) => e.pointerType === 'mouse' && hoverOut()}>
+                  <div className="chip-pop" style={{ ['--c' as string]: colorOf(ev), ...popAt }} onPointerEnter={hoverStay} onPointerLeave={(e) => e.pointerType === 'mouse' && hoverOut(e)}>
                     <b className="ev-title">{ev.title}</b>
                     <EventDetails ev={ev} onEdit={() => edit(ev)} />
                   </div>
@@ -253,6 +270,7 @@ function DayColumn({
   const shown: [number, number] | null = drag?.moved ? range(drag) : ghost !== null ? [ghost, ghost + 60] : null;
   return (
     <div
+      data-day={index}
       className={`day-col ${isToday ? 'today' : ''} ${isWeekend(day) ? 'weekend' : ''} ${drag?.moved ? 'dragging' : ''}`}
       style={{ ['--i' as string]: index }}
       onPointerDown={(e) => {
@@ -413,7 +431,13 @@ function EventCard({
         }
       }}
       onFocus={(e) => e.currentTarget.matches(':focus-visible') && onHoverIn()}
+      onBlur={(e) => {
+        // Moving on with the keyboard closes the card (unless the focus went into it, to its Edit button).
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onHoverOut();
+      }}
       aria-label={`${ev.title}, ${meta}`}
+      data-start={new Date(ev.start).getTime()}
+      data-end={new Date(ev.end).getTime()}
     >
       {deadline && compact && !open && <Icon name="flag" className="icon flag" />}
       <span className="ev-title">{ev.title}</span>

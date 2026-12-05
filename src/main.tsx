@@ -7,8 +7,10 @@ import { CalendarApp } from './App';
 import { QuickWindow } from './QuickWindow';
 import { windowLabel } from './lib/platform';
 import { applyTheme, initialTheme } from './lib/theme';
+import { installArrowNav } from './lib/arrowNav';
 
 applyTheme(initialTheme());
+installArrowNav();
 
 windowLabel().then((label) => {
   createRoot(document.getElementById('root')!).render(

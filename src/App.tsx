@@ -6,6 +6,7 @@ import { Icon } from './components/Icon';
 import { Sidebar } from './components/Sidebar';
 import { WeekView } from './components/WeekView';
 import { addDays, formatMonthYear, isoWeek, startOfDay } from './lib/dates';
+import { focusFirst } from './lib/arrowNav';
 import { escapeTop, useEscape } from './lib/escape';
 import { openTextFile, saveTextFile } from './lib/files';
 import { fromIcs, toIcs } from './lib/ics';
@@ -131,7 +132,7 @@ export function CalendarApp() {
   const open = (m: Omit<ModalState, 'key'>) => setModal({ ...m, key: Date.now() });
 
   // Keyboard: Ctrl/Cmd+E, / or N opens the card (in the app Ctrl+E is caught system-wide by the tray process),
-  // T jumps to today, arrows move between weeks.
+  // T jumps to today, arrows move between weeks, M goes to the month and lists, C opens Calendars.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (busy) return;
@@ -142,12 +143,19 @@ export function CalendarApp() {
         return;
       }
       if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+      // Keys taken by the arrow navigation, or pressed inside a card or panel, aren't the calendar's.
+      if (e.defaultPrevented || (e.target as HTMLElement).closest('[role="dialog"], .overlay')) return;
       if (e.key === 'n' || e.key === '/') {
         e.preventDefault();
         open({});
       } else if (e.key === 't') goToday();
       else if (e.key === 'ArrowLeft') go(-1);
       else if (e.key === 'ArrowRight') go(1);
+      else if (e.key === 'm') {
+        // The month, deadlines and up next: the panel on a narrow window, its mini month on a wide one.
+        if (narrow) setDrawer(true);
+        else document.querySelector<HTMLElement>('.sidebar .mini-day.today, .sidebar .mini-day')?.focus();
+      } else if (e.key === 'c') setCalendarsOpen(true);
       else if (e.key === 'd') pickView('day');
       else if (e.key === 'w') pickView('week');
       else if (e.key === '3') pickView('3day');
@@ -155,9 +163,15 @@ export function CalendarApp() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busy, step]);
+  }, [busy, step, narrow]);
 
   useEscape(drawer, () => setDrawer(false));
+  // The panel that slides in takes the focus (on today in its month), so the keyboard works in it.
+  useEffect(() => {
+    if (!drawer) return;
+    const t = window.setTimeout(() => focusFirst(document.querySelector('.sidebar.drawer'), '.mini-day.today'), 60);
+    return () => window.clearTimeout(t);
+  }, [drawer]);
   // The drawer only exists on narrow screens; widening the window closes it.
   if (drawer && !narrow) setDrawer(false);
 

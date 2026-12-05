@@ -6,7 +6,8 @@
  *  - Outlook, iCloud (and Google, if preferred): paste the calendar's secret link. The source can't be
  *    changed through it, so edits of its events stay in SMAC (see lib/editing.ts).
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { focusFirst } from '../lib/arrowNav';
 import { useEscape } from '../lib/escape';
 import type { AccountsState, AccountStatus, CopyProvider, Provider } from '../lib/accounts';
 import {
@@ -77,11 +78,14 @@ export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: 
   }
 
   const signedIn = (Object.keys(accounts.accounts) as Provider[]).filter((p) => accounts.accounts[p]);
+  // Opened with the keyboard or not, the focus goes into the dialog, so Tab and the arrows work in it.
+  const dialog = useRef<HTMLDivElement>(null);
+  useEffect(() => focusFirst(dialog.current, '.cal-body button:not([disabled])'), []);
   const copyHolders = signedIn.filter((p): p is CopyProvider => p !== 'apple');
   const nothing = !signedIn.length && !subs.length;
 
   return (
-    <div className="qa cal-dialog" role="dialog" aria-label="Calendars">
+    <div className="qa cal-dialog" role="dialog" aria-label="Calendars" ref={dialog}>
       <div className="qa-head">
         <span className="qa-dot">
           <Icon name="sync" />
@@ -211,6 +215,11 @@ export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: 
                   disabled={on || !!busy}
                   onClick={() => {
                     setError(null);
+                    if (!isTauri) {
+                      // The browser preview has no way to finish a Google sign-in: say so where they clicked.
+                      setError(`Signing in with ${p.title} works in the installed SMAC app, not in this browser preview. Install SMAC and sign in there.`);
+                      return;
+                    }
                     if (status[p.id]?.configured) {
                       void act(`in-${p.id}`, () => connect(p.id), `Connected to ${p.title}`);
                       setAdding({ provider: p.id, how: 'signin' });
@@ -235,7 +244,7 @@ export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: 
         </div>
 
         {adding?.how === 'link' && <LinkForm provider={adding.provider} onDone={(name) => onToast(`Added ${name}`)} />}
-        {adding?.how === 'signin' && adding.provider !== 'apple' && status[adding.provider] && !status[adding.provider]!.configured && (
+        {isTauri && adding?.how === 'signin' && adding.provider !== 'apple' && status[adding.provider] && !status[adding.provider]!.configured && (
           <ClientForm provider={adding.provider} onSaved={() => refreshStatus()} />
         )}
         {adding?.how === 'signin' && adding.provider !== 'apple' && busy === `in-${adding.provider}` && (
