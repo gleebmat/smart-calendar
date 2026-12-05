@@ -144,7 +144,7 @@ kbd, .kbd {
   padding: 9px 10px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface);
   transition: transform var(--speed) var(--ease-bounce), box-shadow var(--speed), border-color var(--speed);
 }
-.list-item:hover { transform: translateY(-2px) scale(1.01); box-shadow: var(--shadow); border-color: color-mix(in srgb, var(--c) 45%, var(--border)); }
+.list-item:hover { transform: scale(1.01); box-shadow: var(--shadow); border-color: color-mix(in srgb, var(--c) 45%, var(--border)); }
 .list-item .bar { align-self: stretch; border-radius: 2px; background: var(--c); }
 .list-item .text { min-width: 0; }
 .list-item b { display: block; font-size: 13.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -181,7 +181,7 @@ kbd, .kbd {
   box-shadow: inset 3px 0 0 var(--c); font-size: 13px; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
   transition: transform var(--speed) var(--spring), box-shadow var(--speed);
 }
-.chip-ev:hover { transform: translateY(-2px) scale(1.03); box-shadow: inset 3px 0 0 var(--c), var(--shadow); }
+.chip-ev:hover { transform: scale(1.03); box-shadow: inset 3px 0 0 var(--c), var(--shadow); }
 .chip-ev .flag { color: var(--c); flex: none; width: 13px; height: 13px; }
 
 .week-scroll { overflow-y: auto; min-height: 0; position: relative; scroll-behavior: smooth; scrollbar-gutter: stable; touch-action: pan-y; overscroll-behavior: contain; }
@@ -225,12 +225,12 @@ kbd, .kbd {
   box-shadow: inset 3px 0 0 var(--c), 0 0 0 1px color-mix(in srgb, var(--c) 22%, transparent);
   transform: perspective(700px) translateY(var(--lift)) scale(var(--scale)) rotateX(var(--rx)) rotateY(var(--ry));
   transform-origin: center;
-  transition: transform .32s var(--spring), box-shadow .25s var(--ease), background .25s var(--ease), z-index 0s .2s;
+  transition: transform .3s var(--ease), box-shadow .25s var(--ease), background .25s var(--ease), z-index 0s .2s;
   will-change: transform;
 }
 .ev:hover, .ev:focus-visible {
-  --lift: -4px; --scale: 1.035;
-  z-index: 6; transition: transform .32s var(--spring), box-shadow .25s var(--ease), background .25s var(--ease), z-index 0s;
+  --scale: 1.03;
+  z-index: 6; transition: transform .3s var(--ease), box-shadow .25s var(--ease), background .25s var(--ease), z-index 0s;
   background: color-mix(in srgb, var(--c) 24%, var(--surface));
   box-shadow: inset 3px 0 0 var(--c), 0 0 0 1px color-mix(in srgb, var(--c) 40%, transparent),
     0 16px 32px -14px color-mix(in srgb, var(--c) 65%, transparent), 0 4px 10px -4px rgb(0 0 0 / 12%);
@@ -255,7 +255,7 @@ kbd, .kbd {
 
 /* An opened card: grows in place to show everything, above its neighbours. Read only. */
 .ev.expanded {
-  --lift: -3px; --scale: 1; --rx: 0deg; --ry: 0deg;
+  --lift: 0px; --scale: 1; --rx: 0deg; --ry: 0deg;
   z-index: 30; cursor: default; overflow: visible; gap: 6px; padding: 10px 12px 10px 14px;
   background: color-mix(in srgb, var(--c) 10%, var(--surface));
   box-shadow: inset 3px 0 0 var(--c), 0 0 0 1px color-mix(in srgb, var(--c) 45%, transparent),
@@ -877,10 +877,10 @@ body.floating #root { display: block; height: auto; }
 @keyframes slide-prev { from { opacity: 0; transform: translateX(-42px); } }
 @keyframes ev-in { from { opacity: 0; transform: translateY(8px) scale(.96); } }
 @keyframes col-flash { 0% { opacity: 0; } 25% { opacity: 1; } 100% { opacity: 0; } }
-@keyframes today-pop { 0% { transform: scale(.6); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@keyframes today-pop { from { transform: scale(.85); opacity: .5; } }
 @keyframes roll-in { from { opacity: 0; transform: translateY(-6px); } }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
-@keyframes seg-on { 0% { transform: scale(.92); } 60% { transform: scale(1.04); } 100% { transform: scale(1); } }
+@keyframes seg-on { from { transform: scale(.96); } }
 @keyframes now-pulse { 0%, 100% { box-shadow: 0 0 0 4px var(--brand-soft); } 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--brand) 10%, transparent); } }
 
 /* Five repeat choices don't fit a phone's width: they share it. */
