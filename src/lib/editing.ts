@@ -94,3 +94,24 @@ export async function pruneHidden(source: string, drafts: Pick<EventDraft, 'exte
   const stale = (await store.all()).filter((e) => e.hidden && e.replaces?.startsWith(`${source}|`) && !present.has(e.replaces));
   for (const e of stale) await store.remove(e.id);
 }
+
+/** Which occurrences a quick delete takes: the one, it and the later ones, or the whole series. */
+export type DeleteScope = 'one' | 'following' | 'all';
+
+/** Whether `e` is part of a series SMAC made (only those can be deleted as a whole from here). */
+export const ownSeries = (e: CalendarEvent): boolean => !!e.seriesId && editMode(e) === 'own';
+
+/**
+ * Deletes `ev` (and, for SMAC's own series, the following or all occurrences). Returns how many
+ * events went and, where SMAC can put them back exactly (its own events), an undo.
+ */
+export async function quickDelete(ev: CalendarEvent, scope: DeleteScope): Promise<{ count: number; undo: (() => Promise<void>) | null }> {
+  if (scope !== 'one' && ownSeries(ev)) {
+    const gone = (await store.all()).filter((e) => e.seriesId === ev.seriesId && (scope === 'all' || e.start >= ev.start));
+    const count = await store.removeSeries(ev.seriesId!, scope === 'all' ? undefined : ev.start);
+    return { count, undo: async () => void (await store.putMany(gone)) };
+  }
+  const own = editMode(ev) === 'own' && !ev.replaces;
+  await deleteEdit(ev);
+  return { count: 1, undo: own ? async () => void (await store.putMany([ev])) : null };
+}

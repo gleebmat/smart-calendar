@@ -8,6 +8,8 @@ import type { CalendarEvent } from '../lib/model';
 import { colorOf } from '../lib/model';
 import { QUICK_ADD_KEYS } from '../lib/platform';
 import { sourceLabel } from '../lib/subscriptions';
+import { DeleteMenu } from './DeleteMenu';
+import type { DeleteAt } from './DeleteMenu';
 import { Icon } from './Icon';
 
 interface Props {
@@ -27,6 +29,8 @@ interface Props {
   /** Double click, or the Edit button of an opened card. */
   onOpen: (ev: CalendarEvent) => void;
   onSlot: (slot: { start: Date; end: Date; allDay: boolean }) => void;
+  /** An event was deleted from its quick menu: the message to show, and an undo if there is one. */
+  onDeleted: (message: string, undo: (() => Promise<void>) | null) => void;
 }
 
 interface Placed {
@@ -39,7 +43,18 @@ interface Placed {
 
 const MIN_MINUTES = 26; // the shortest card still shows one line
 
-export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, onPickDay, onOpen, onSlot }: Props) {
+export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, onPickDay, onOpen, onSlot, onDeleted }: Props) {
+  // The quick delete menu: right-click or long press on an event, Delete on a focused one, or Delete
+  // in its card.
+  const [delAt, setDelAt] = useState<DeleteAt | null>(null);
+  const askDelete = (ev: CalendarEvent, x: number, y: number) => {
+    setExpanded(null);
+    setDelAt({ ev, x, y });
+  };
+  const askDeleteAt = (ev: CalendarEvent, el: Element) => {
+    const r = el.getBoundingClientRect();
+    askDelete(ev, r.left + 8, r.top + Math.min(r.height, 40));
+  };
   const first = days[0];
   const scroller = useRef<HTMLDivElement>(null);
   const swipe = useRef<{ x: number; y: number; t: number } | null>(null);
@@ -154,7 +169,14 @@ export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, on
                     if (e.key === 'Enter') {
                       e.preventDefault();
                       edit(ev);
+                    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+                      e.preventDefault();
+                      askDeleteAt(ev, e.currentTarget);
                     }
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    askDelete(ev, e.clientX, e.clientY);
                   }}
                   onClick={(e) => {
                     if (pointer.current === 'mouse' || e.detail === 0) return edit(ev);
@@ -169,7 +191,7 @@ export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, on
                 {expanded === ev.id && (
                   <div className="chip-pop" style={{ ['--c' as string]: colorOf(ev), ...popAt }} onPointerEnter={hoverStay} onPointerLeave={(e) => e.pointerType === 'mouse' && hoverOut(e)}>
                     <b className="ev-title">{ev.title}</b>
-                    <EventDetails ev={ev} onEdit={() => edit(ev)} />
+                    <EventDetails ev={ev} onEdit={() => edit(ev)} onDelete={(el) => askDeleteAt(ev, el)} />
                   </div>
                 )}
               </div>
@@ -218,6 +240,7 @@ export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, on
               onHoverIn={hoverIn}
               onHoverOut={hoverOut}
               onEdit={edit}
+              onDelete={askDelete}
               onSlot={onSlot}
             />
           ))}
@@ -232,6 +255,7 @@ export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, on
           </div>
         )}
       </div>
+      {delAt && <DeleteMenu at={delAt} onClose={() => setDelAt(null)} onDone={onDeleted} />}
     </main>
   );
 }
@@ -240,7 +264,7 @@ export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, on
 const FREE = 18;
 
 function DayColumn({
-  day, index, flash, alignRight, placed, now, freshId, expanded, onToggle, onHoverIn, onHoverOut, onEdit, onSlot,
+  day, index, flash, alignRight, placed, now, freshId, expanded, onToggle, onHoverIn, onHoverOut, onEdit, onDelete, onSlot,
 }: {
   day: Date;
   index: number;
@@ -254,6 +278,7 @@ function DayColumn({
   onHoverIn: (id: string) => void;
   onHoverOut: () => void;
   onEdit: (ev: CalendarEvent) => void;
+  onDelete: (ev: CalendarEvent, x: number, y: number) => void;
   onSlot: Props['onSlot'];
 }) {
   const [ghost, setGhost] = useState<number | null>(null); // minutes, while hovering a free spot
@@ -339,6 +364,7 @@ function DayColumn({
           onHoverIn={() => !drag && onHoverIn(p.ev.id)}
           onHoverOut={onHoverOut}
           onEdit={() => onEdit(p.ev)}
+          onDelete={(x, y) => onDelete(p.ev, x, y)}
         />
       ))}
       {flash > 0 && <span key={flash} className="col-flash" aria-hidden />}
@@ -348,7 +374,7 @@ function DayColumn({
 }
 
 function EventCard({
-  p, now, fresh, open, alignRight, onToggle, onHoverIn, onHoverOut, onEdit,
+  p, now, fresh, open, alignRight, onToggle, onHoverIn, onHoverOut, onEdit, onDelete,
 }: {
   p: Placed;
   now: Date;
@@ -359,6 +385,8 @@ function EventCard({
   onHoverIn: () => void;
   onHoverOut: () => void;
   onEdit: () => void;
+  /** Opens the quick delete menu at this point on the screen. */
+  onDelete: (x: number, y: number) => void;
 }) {
   const { ev } = p;
   const pointer = useRef<string>('mouse');
@@ -427,10 +455,18 @@ function EventCard({
         // Enter edits, Space shows the card.
         if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter') onEdit();
-        else if (e.key === ' ') {
+        else if (e.key === 'Delete' || e.key === 'Backspace') {
+          e.preventDefault();
+          const r = e.currentTarget.getBoundingClientRect();
+          onDelete(r.left + 8, r.top + Math.min(r.height, 40));
+        } else if (e.key === ' ') {
           e.preventDefault();
           onToggle();
         }
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onDelete(e.clientX, e.clientY);
       }}
       onFocus={(e) => e.currentTarget.matches(':focus-visible') && onHoverIn()}
       onBlur={(e) => {
@@ -443,13 +479,22 @@ function EventCard({
     >
       {deadline && compact && !open && <Icon name="flag" className="icon flag" />}
       <span className="ev-title">{ev.title}</span>
-      {open ? <EventDetails ev={ev} onEdit={onEdit} /> : <span className="ev-meta">{compact && !deadline ? formatTime(start) : meta}</span>}
+      {open ? (
+        <EventDetails
+          ev={ev}
+          onEdit={onEdit}
+          onDelete={(el) => {
+            const r = el.getBoundingClientRect();
+            onDelete(r.left, r.bottom + 4);
+          }}
+        />
+      ) : <span className="ev-meta">{compact && !deadline ? formatTime(start) : meta}</span>}
     </div>
   );
 }
 
 /** The read-only inside of an opened card: everything the event holds, nothing to type into. */
-function EventDetails({ ev, onEdit }: { ev: CalendarEvent; onEdit: () => void }) {
+function EventDetails({ ev, onEdit, onDelete }: { ev: CalendarEvent; onEdit: () => void; onDelete: (from: Element) => void }) {
   const start = new Date(ev.start);
   const end = new Date(ev.end);
   const url = /^https?:\/\/\S+$/.test(ev.location.trim()) ? ev.location.trim() : null;
@@ -485,6 +530,18 @@ function EventDetails({ ev, onEdit }: { ev: CalendarEvent; onEdit: () => void })
       )}
       <div className="ev-foot">
         {sourceLabel(ev.externalSource) && <span className="src">from {sourceLabel(ev.externalSource)}</span>}
+        <button
+          type="button"
+          className="ev-edit ev-del"
+          aria-label="Delete"
+          title="Delete"
+          onClick={(e) => {
+            e.stopPropagation();
+            onDelete(e.currentTarget);
+          }}
+        >
+          <Icon name="trash" />
+        </button>
         <button type="button" className="ev-edit" onClick={onEdit}>
           <Icon name="edit" /> Edit
         </button>

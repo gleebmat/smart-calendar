@@ -157,7 +157,7 @@ kbd, .kbd {
 .list-empty { color: var(--muted); font-size: 13px; padding: 4px 2px; }
 
 /* ===================== Week view ===================== */
-.week { display: grid; grid-template-rows: auto auto auto 1fr; min-width: 0; min-height: 0; background: var(--surface); }
+.week { display: grid; grid-template-rows: auto auto auto 1fr; min-width: 0; min-height: 0; background: var(--surface); overflow-x: clip; }
 /* Header rows reserve the same scrollbar gutter as the grid below, so the columns line up. */
 .week-head, .allday-row {
   display: grid; grid-template-columns: var(--gutter) repeat(var(--days, 7), minmax(0, 1fr)); border-bottom: 1px solid var(--border);
@@ -184,7 +184,7 @@ kbd, .kbd {
 .chip-ev:hover { transform: scale(1.03); box-shadow: inset 3px 0 0 var(--c), var(--shadow); }
 .chip-ev .flag { color: var(--c); flex: none; width: 13px; height: 13px; }
 
-.week-scroll { overflow-y: auto; min-height: 0; position: relative; scroll-behavior: smooth; scrollbar-gutter: stable; touch-action: pan-y; overscroll-behavior: contain; }
+.week-scroll { overflow-y: auto; overflow-x: hidden; min-height: 0; position: relative; scroll-behavior: smooth; scrollbar-gutter: stable; touch-action: pan-y; overscroll-behavior: contain; }
 .week-grid { position: relative; display: grid; grid-template-columns: var(--gutter) repeat(var(--days, 7), minmax(0, 1fr)); height: calc(var(--hour) * 24); }
 .hours { position: relative; }
 .hour-label { position: absolute; right: 8px; transform: translateY(-50%); font-size: 12.5px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -282,6 +282,18 @@ kbd, .kbd {
 }
 .ev-edit:hover { transform: translateY(-1px); border-color: var(--c); }
 .ev-edit .icon { width: 13px; height: 13px; }
+/* Delete sits left of Edit; the auto margin goes to whichever comes first. */
+.ev-del { padding: 4px 7px; color: var(--muted); }
+.ev-del + .ev-edit { margin-left: 0; }
+.ev-del:hover { color: var(--danger, #d03a3a); border-color: var(--danger, #d03a3a); }
+
+/* The quick delete menu, where it was asked for. */
+.del-menu { position: fixed; right: auto; min-width: 220px; z-index: 70; }
+.del-menu .menu-note { flex-direction: column; align-items: flex-start; gap: 0; text-align: left; }
+.del-menu .menu-note b { color: var(--text); font-size: 13.5px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.del-menu button.danger { color: var(--danger, #d03a3a); font-weight: 650; }
+.del-menu button:focus-visible { background: var(--surface-2); outline: 2px solid var(--brand); outline-offset: -2px; }
+.del-menu .err { color: var(--danger, #d03a3a); }
 
 .chip-wrap { position: relative; min-width: 0; display: flex; }
 .chip-wrap .chip-ev { flex: 1; min-width: 0; }

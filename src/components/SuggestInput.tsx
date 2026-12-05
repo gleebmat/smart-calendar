@@ -1,7 +1,7 @@
 /**
  * A text field with a list of suggestions behind the arrow on its right: things used before first,
- * then common defaults. The list opens when the empty field is focused, when the field is marked
- * "check", and with the arrow or ↓. ↑↓ move, Enter picks, Esc closes just the list.
+ * then common defaults. It never opens by itself when the card opens or the field is focused: only
+ * with the arrow, with ↓, or as you type. ↑↓ move, Enter picks, Esc closes just the list.
  */
 import { useMemo, useState } from 'react';
 import type { KeyboardEvent, Ref } from 'react';
@@ -12,7 +12,7 @@ interface Props {
   onChange: (v: string) => void;
   suggestions: string[];
   placeholder: string;
-  /** The parser was unsure: the list opens on focus, so a better value is one click away. */
+  /** The parser was unsure (the field is marked "check"; the list stays closed until asked for). */
   unsure: boolean;
   inputRef?: Ref<HTMLInputElement>;
 }
@@ -73,6 +73,7 @@ export function SuggestInput({ value, onChange, suggestions, placeholder, unsure
           role="combobox"
           aria-expanded={shown}
           aria-autocomplete="list"
+          data-unsure={unsure || undefined}
           onChange={(e) => {
             onChange(e.target.value);
             setTyped(true);
@@ -80,7 +81,6 @@ export function SuggestInput({ value, onChange, suggestions, placeholder, unsure
             setActive(-1);
             setChosenByKeys(false);
           }}
-          onFocus={() => (!value.trim() || unsure) && setOpen(true)}
           onBlur={() => setOpen(false)}
           onKeyDown={onKey}
         />

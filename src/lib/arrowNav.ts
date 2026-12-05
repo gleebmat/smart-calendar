@@ -24,9 +24,9 @@ const ROWS: { sel: string; pick: boolean }[] = [
   { sel: '.seg', pick: true },
   { sel: '.weekdays, .ends, .picker-days, .picker-durations, [role="group"]', pick: false },
 ];
-const LISTS = '.list, .cal-list, .prov-grid';
+const LISTS = '.list, .cal-list, .prov-grid, .del-menu';
 const GRIDS = '.mini-grid, .mgrid-days';
-const SCOPES = '[role="dialog"], .sidebar, .drawer';
+const SCOPES = '[role="dialog"], [role="menu"], .sidebar, .drawer';
 const EVENTS = '.ev[role="button"], .chip-ev';
 
 const visible = (el: Element) => (el as HTMLElement).getClientRects().length > 0;
