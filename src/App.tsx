@@ -6,6 +6,7 @@ import { Icon } from './components/Icon';
 import { Sidebar } from './components/Sidebar';
 import { WeekView } from './components/WeekView';
 import { addDays, formatMonthYear, isoWeek, startOfDay } from './lib/dates';
+import { escapeTop, useEscape } from './lib/escape';
 import { openTextFile, saveTextFile } from './lib/files';
 import { fromIcs, toIcs } from './lib/ics';
 import type { CalendarEvent } from './lib/model';
@@ -36,10 +37,25 @@ export function CalendarApp() {
     setSlide(dir > 0 ? 'next' : 'prev');
     setAnchor((a) => addDays(a, dir * step));
   };
-  const goToday = () => {
-    setSlide(null);
-    setAnchor(startOfDay(new Date()));
+  // A day picked anywhere (the month on the left, Today): the calendar slides towards it. A day that is
+  // already on screen doesn't move the calendar; its column lights up instead.
+  const [flash, setFlash] = useState<{ day: string; n: number } | null>(null);
+  const jump = (d: Date) => {
+    const day = startOfDay(d);
+    const onScreen = day >= days[0] && day < addDays(days[days.length - 1], 1);
+    if (onScreen) {
+      setSlide(null);
+      setFlash((f) => ({ day: day.toDateString(), n: (f?.n ?? 0) + 1 }));
+    } else setSlide(day > anchor ? 'next' : 'prev');
+    setAnchor(day);
   };
+  const goToday = () => jump(new Date());
+  // The slide is a moment, not a state: once it has played, opening cards animates as usual again.
+  useEffect(() => {
+    if (!slide) return;
+    const t = window.setTimeout(() => setSlide(null), 800);
+    return () => window.clearTimeout(t);
+  }, [slide, anchor]);
   const pickView = (m: ViewMode) => {
     setView(m);
     saveView(m);
@@ -141,12 +157,7 @@ export function CalendarApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busy, step]);
 
-  useEffect(() => {
-    if (!drawer) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setDrawer(false);
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [drawer]);
+  useEscape(drawer, () => setDrawer(false));
   // The drawer only exists on narrow screens; widening the window closes it.
   if (drawer && !narrow) setDrawer(false);
 
@@ -177,22 +188,12 @@ export function CalendarApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Android's Back button closes what is open (card, calendars dialog, drawer) before leaving the app.
-  // MainActivity.kt calls window.smacBack() and only sends SMAC to the background when it returns false.
-  const backState = useRef({ modal: false, calendarsOpen: false, drawer: false });
-  useEffect(() => {
-    backState.current = { modal: !!modal, calendarsOpen, drawer };
-  });
+  // Android's Back button closes what is open, innermost first, like Esc (see escape.ts), before
+  // leaving the app. MainActivity.kt calls window.smacBack() and only sends SMAC to the background when
+  // it returns false.
   useEffect(() => {
     const w = window as unknown as { smacBack?: () => boolean };
-    w.smacBack = () => {
-      const s = backState.current;
-      if (s.modal) setModal(null);
-      else if (s.calendarsOpen) setCalendarsOpen(false);
-      else if (s.drawer) setDrawer(false);
-      else return false;
-      return true;
-    };
+    w.smacBack = escapeTop;
     return () => {
       delete w.smacBack;
     };
@@ -281,7 +282,7 @@ export function CalendarApp() {
             <Icon name="next" />
           </button>
         </div>
-        <h1 className="period">
+        <h1 className="period" key={formatMonthYear(days[Math.floor(days.length / 2)])}>
           {formatMonthYear(days[Math.floor(days.length / 2)])}
           <span className="muted">Week {isoWeek(days[0])}</span>
         </h1>
@@ -343,8 +344,7 @@ export function CalendarApp() {
           events={events}
           now={now}
           onPickDay={(d) => {
-            setSlide(null);
-            setAnchor(startOfDay(d));
+            jump(d);
             setDrawer(false);
           }}
           onOpen={(ev) => {
@@ -362,6 +362,7 @@ export function CalendarApp() {
           now={now}
           freshId={freshId}
           slide={slide}
+          flash={flash}
           onOpen={(ev) => open({ existing: ev })}
           onSlot={(slot) => open({ slot })}
           onSwipe={go}

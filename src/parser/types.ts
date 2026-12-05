@@ -16,8 +16,8 @@ export type EventKind = 'event' | 'deadline';
 
 /** How an event repeats. Weekdays use JavaScript numbering: 0 = Sunday, 1 = Monday ... 6 = Saturday. */
 export interface Repeat {
-  freq: 'daily' | 'weekly' | 'monthly';
-  /** Every n days / weeks / months. */
+  freq: 'daily' | 'weekly' | 'monthly' | 'yearly';
+  /** Every n days / weeks / months / years. */
   interval: number;
   /** Weekly only: the days it falls on. Empty means the start's weekday. */
   days: number[];
@@ -34,6 +34,7 @@ export interface RepeatWords {
   weekly: RegExp;
   biweekly: RegExp;
   monthly: RegExp;
+  yearly: RegExp;
   /** "every (other) Monday and Thursday": group 1 = the "other" word, group 2 = the list of days. */
   everyDay: RegExp;
   /** "on Mondays and Thursdays", "montags": group 1 = the list of days. */

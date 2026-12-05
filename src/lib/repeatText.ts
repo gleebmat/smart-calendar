@@ -7,6 +7,8 @@ const dateFmt = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short
 export function describeRepeat(r: Repeat, start: Date): string {
   let s: string;
   if (r.freq === 'daily') s = r.interval > 1 ? `Every ${r.interval} days` : 'Daily';
+  else if (r.freq === 'yearly')
+    s = `${r.interval > 1 ? `Every ${r.interval} years` : 'Yearly'} on ${start.getDate()} ${start.toLocaleString('en-GB', { month: 'short' })}`;
   else if (r.freq === 'monthly') s = `${r.interval > 1 ? `Every ${r.interval} months` : 'Monthly'} on the ${ordinal(start.getDate())}`;
   else {
     const days = r.days.length ? r.days : [start.getDay()];

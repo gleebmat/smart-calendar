@@ -80,6 +80,7 @@ export const en: LanguagePack = {
       /(?<![\p{L}])(?:(?:(?:every|each|on)\s+)?(?:weekdays?|workdays?|working\s+days|business\s+days)|(?:(?:every|each)\s+)?mon(?:day)?\s*(?:-|–|—|to|through|thru|till|until)\s*fri(?:day)?)(?![\p{L}])/iu,
     weekly: /(?<![\p{L}])(?:weekly|every\s+week|each\s+week|once\s+a\s+week)(?![\p{L}])/iu,
     biweekly: /(?<![\p{L}])(?:bi-?weekly|fortnightly|every\s+(?:other|second|2nd|two|2)\s+weeks?)(?![\p{L}])/iu,
+    yearly: /(?<![\p{L}])(?:yearly|annually|every\s+year|each\s+year|once\s+a\s+year)(?![\p{L}])/iu,
     monthly: /(?<![\p{L}])(?:monthly|every\s+month|each\s+month|once\s+a\s+month)(?![\p{L}])/iu,
     everyDay: new RegExp(`(?<![\\p{L}])(?:every|each)\\s+(?:(other|second|2nd)\\s+)?(${DAY_LIST})(?![\\p{L}])`, 'iu'),
     pluralDays: new RegExp(

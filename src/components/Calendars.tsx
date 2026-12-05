@@ -7,6 +7,7 @@
  *    changed through it, so edits of its events stay in SMAC (see lib/editing.ts).
  */
 import { useEffect, useState } from 'react';
+import { useEscape } from '../lib/escape';
 import type { AccountsState, AccountStatus, CopyProvider, Provider } from '../lib/accounts';
 import {
   accountStatus, connect, disconnect, loadAccounts, PROVIDER_NAMES, setAccountClient, setHolder, syncAccounts, updateRemoteCalendar,
@@ -34,6 +35,8 @@ export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: 
   const [adding, setAdding] = useState<Adding>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Esc: a half-filled "add" form first, then the dialog.
+  useEscape(true, () => (adding ? setAdding(null) : onClose()));
 
   const refreshStatus = () => {
     for (const p of PROVIDERS) if (p.signIn) void accountStatus(p.id).then((s) => setStatus((old) => ({ ...old, [p.id]: s })));
@@ -78,7 +81,7 @@ export function Calendars({ onClose, onToast }: { onClose: () => void; onToast: 
   const nothing = !signedIn.length && !subs.length;
 
   return (
-    <div className="qa cal-dialog" role="dialog" aria-label="Calendars" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+    <div className="qa cal-dialog" role="dialog" aria-label="Calendars">
       <div className="qa-head">
         <span className="qa-dot">
           <Icon name="sync" />

@@ -1,5 +1,5 @@
 /**
- * The Repeat row: Never / Daily / Weekly / Monthly, the weekdays for weekly, and an end.
+ * The Repeat row: Never / Daily / Weekly / Monthly / Yearly, the weekdays for weekly, and an end.
  * Made for things like working hours: Weekly, Mon–Fri, for 3 months.
  */
 import { useState } from 'react';
@@ -15,6 +15,12 @@ const ENDS: [string, (start: Date) => Date | null][] = [
   ['3 months', (s) => monthsAfter(s, 3)],
   ['6 months', (s) => monthsAfter(s, 6)],
   ['End of year', (s) => new Date(s.getFullYear(), 11, 31, 23, 59, 59, 999)],
+];
+// Yearly things (birthdays, anniversaries) run for years, not months.
+const YEARLY_ENDS: [string, (start: Date) => Date | null][] = [
+  ['No end', () => null],
+  ['5 years', (s) => monthsAfter(s, 5 * 12)],
+  ['10 years', (s) => monthsAfter(s, 10 * 12)],
 ];
 
 export function RepeatField({
@@ -49,7 +55,7 @@ export function RepeatField({
       <div className="repeat-body">
         <div className="field-row">
           <div className="seg" role="radiogroup" aria-label="Repeat">
-            {(['never', 'daily', 'weekly', 'monthly'] as const).map((f) => (
+            {(['never', 'daily', 'weekly', 'monthly', 'yearly'] as const).map((f) => (
               <button
                 type="button"
                 key={f}
@@ -77,7 +83,7 @@ export function RepeatField({
           <>
             <div className="field-row ends">
               <span className="muted">Ends</span>
-              {ENDS.map(([label, f]) => (
+              {(value.freq === 'yearly' ? YEARLY_ENDS : ENDS).map(([label, f]) => (
                 <button type="button" key={label} className={`chip ${endIs(f) ? 'on' : ''}`} onClick={() => set({ until: f(base), count: null })}>
                   {label}
                 </button>

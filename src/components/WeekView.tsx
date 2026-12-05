@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEscape } from '../lib/escape';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import {
   addDays, addMinutes, DAY_MS, formatTime, formatWeekday, formatWhen, minutesOfDay, sameDay, startOfDay, startOfWeek,
@@ -17,6 +18,8 @@ interface Props {
   freshId: string | null;
   /** Which way the last move went, for the slide-in. */
   slide: 'next' | 'prev' | null;
+  /** A day on screen that was just picked: its column lights up (n counts the picks, to replay it). */
+  flash: { day: string; n: number } | null;
   /** A sideways swipe with a finger: 1 = forward, -1 = back. */
   onSwipe: (dir: 1 | -1) => void;
   /** A day picked in the week strip (shown when fewer than seven days are on screen). */
@@ -36,10 +39,12 @@ interface Placed {
 
 const MIN_MINUTES = 26; // the shortest card still shows one line
 
-export function WeekView({ days, events, now, freshId, slide, onSwipe, onPickDay, onOpen, onSlot }: Props) {
+export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, onPickDay, onOpen, onSlot }: Props) {
   const first = days[0];
   const scroller = useRef<HTMLDivElement>(null);
   const swipe = useRef<{ x: number; y: number; t: number } | null>(null);
+  /** The kind of pointer that pressed last: a mouse click edits, a tap opens the card. */
+  const pointer = useRef<string>('mouse');
 
   // Start the day at 07:30, or earlier if something happens before that in the days shown.
   useEffect(() => {
@@ -56,24 +61,38 @@ export function WeekView({ days, events, now, freshId, slide, onSwipe, onPickDay
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [first.getTime(), days.length]);
 
-  // One click opens a card in place (read only), another click or Esc closes it, a double click edits.
+  // With a mouse: resting on an event opens its card in place (read only), leaving closes it, a click
+  // edits. With a finger: a tap opens the card, its Edit button edits. Esc or a click elsewhere closes.
   const [expanded, setExpanded] = useState<string | null>(null);
+  const hoverTimer = useRef(0);
+  const hoverIn = (id: string, at?: { top: number; left: number }) => {
+    window.clearTimeout(hoverTimer.current);
+    if (expanded === id) return;
+    hoverTimer.current = window.setTimeout(() => {
+      if (at) setPopAt(at);
+      setExpanded(id);
+    }, expanded ? 60 : 280);
+  };
+  const hoverOut = () => {
+    window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = window.setTimeout(() => setExpanded(null), 180);
+  };
+  const hoverStay = () => window.clearTimeout(hoverTimer.current);
+  useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
   // All-day chips open a small card below them, placed on the screen (the header row clips its children).
   const [popAt, setPopAt] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   useEffect(() => {
     if (!expanded) return;
     const close = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !(e.target as Element).closest?.('.ev.expanded, .chip-pop')) setExpanded(null);
+      if (!(e.target as Element).closest?.('.ev.expanded, .chip-pop')) setExpanded(null);
     };
     document.addEventListener('pointerdown', close, true);
-    document.addEventListener('keydown', close);
-    return () => {
-      document.removeEventListener('pointerdown', close, true);
-      document.removeEventListener('keydown', close);
-    };
+    return () => document.removeEventListener('pointerdown', close, true);
   }, [expanded]);
+  useEscape(!!expanded, () => setExpanded(null));
   const toggle = (id: string) => setExpanded((cur) => (cur === id ? null : id));
   const edit = (ev: CalendarEvent) => {
+    window.clearTimeout(hoverTimer.current);
     setExpanded(null);
     onOpen(ev);
   };
@@ -113,18 +132,25 @@ export function WeekView({ days, events, now, freshId, slide, onSwipe, onPickDay
                   className={`chip-ev ${ev.id === freshId ? 'fresh' : ''} ${expanded === ev.id ? 'open' : ''}`}
                   style={{ ['--c' as string]: colorOf(ev) }}
                   title={ev.title}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType !== 'mouse' || e.buttons) return;
+                    const r = e.currentTarget.getBoundingClientRect();
+                    hoverIn(ev.id, { top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - 280)) });
+                  }}
+                  onPointerLeave={(e) => e.pointerType === 'mouse' && hoverOut()}
+                  onPointerDown={(e) => (pointer.current = e.pointerType)}
                   onClick={(e) => {
+                    if (pointer.current === 'mouse') return edit(ev);
                     const r = e.currentTarget.getBoundingClientRect();
                     setPopAt({ top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - 280)) });
                     toggle(ev.id);
                   }}
-                  onDoubleClick={() => edit(ev)}
                 >
                   {ev.kind === 'deadline' && <Icon name="flag" className="icon flag" />}
                   {ev.title}
                 </button>
                 {expanded === ev.id && (
-                  <div className="chip-pop" style={{ ['--c' as string]: colorOf(ev), ...popAt }}>
+                  <div className="chip-pop" style={{ ['--c' as string]: colorOf(ev), ...popAt }} onPointerEnter={hoverStay} onPointerLeave={(e) => e.pointerType === 'mouse' && hoverOut()}>
                     <b className="ev-title">{ev.title}</b>
                     <EventDetails ev={ev} onEdit={() => edit(ev)} />
                   </div>
@@ -164,12 +190,16 @@ export function WeekView({ days, events, now, freshId, slide, onSwipe, onPickDay
             <DayColumn
               key={d.toISOString()}
               day={d}
+              index={i}
+              flash={flash?.day === d.toDateString() ? flash.n : 0}
               alignRight={days.length === 7 ? i >= 5 : i >= days.length / 2}
               placed={perDay[i]}
               now={now}
               freshId={freshId}
               expanded={expanded}
               onToggle={toggle}
+              onHoverIn={hoverIn}
+              onHoverOut={hoverOut}
               onEdit={edit}
               onSlot={onSlot}
             />
@@ -190,15 +220,19 @@ export function WeekView({ days, events, now, freshId, slide, onSwipe, onPickDay
 }
 
 function DayColumn({
-  day, alignRight, placed, now, freshId, expanded, onToggle, onEdit, onSlot,
+  day, index, flash, alignRight, placed, now, freshId, expanded, onToggle, onHoverIn, onHoverOut, onEdit, onSlot,
 }: {
   day: Date;
+  index: number;
+  flash: number;
   alignRight: boolean;
   placed: Placed[];
   now: Date;
   freshId: string | null;
   expanded: string | null;
   onToggle: (id: string) => void;
+  onHoverIn: (id: string) => void;
+  onHoverOut: () => void;
   onEdit: (ev: CalendarEvent) => void;
   onSlot: Props['onSlot'];
 }) {
@@ -220,6 +254,7 @@ function DayColumn({
   return (
     <div
       className={`day-col ${isToday ? 'today' : ''} ${isWeekend(day) ? 'weekend' : ''} ${drag?.moved ? 'dragging' : ''}`}
+      style={{ ['--i' as string]: index }}
       onPointerDown={(e) => {
         if (e.target !== e.currentTarget || e.button !== 0) return;
         if (e.pointerType !== 'mouse') {
@@ -280,16 +315,19 @@ function DayColumn({
           open={expanded === p.ev.id}
           alignRight={alignRight}
           onToggle={() => onToggle(p.ev.id)}
+          onHoverIn={() => !drag && onHoverIn(p.ev.id)}
+          onHoverOut={onHoverOut}
           onEdit={() => onEdit(p.ev)}
         />
       ))}
+      {flash > 0 && <span key={flash} className="col-flash" aria-hidden />}
       {isToday && <div className="now-line" style={{ top: pct(minutesOfDay(now)) }} />}
     </div>
   );
 }
 
 function EventCard({
-  p, now, fresh, open, alignRight, onToggle, onEdit,
+  p, now, fresh, open, alignRight, onToggle, onHoverIn, onHoverOut, onEdit,
 }: {
   p: Placed;
   now: Date;
@@ -297,9 +335,12 @@ function EventCard({
   open: boolean;
   alignRight: boolean;
   onToggle: () => void;
+  onHoverIn: () => void;
+  onHoverOut: () => void;
   onEdit: () => void;
 }) {
   const { ev } = p;
+  const pointer = useRef<string>('mouse');
   const start = new Date(ev.start);
   const end = new Date(ev.end);
   const height = p.bottom - p.top;
@@ -351,19 +392,28 @@ function EventCard({
       className={`ev ${compact && !open ? 'compact' : ''} ${deadline ? 'deadline' : ''} ${end < now ? 'past' : ''} ${fresh ? 'fresh' : ''} ${open ? 'expanded' : ''}`}
       style={{ ['--c' as string]: colorOf(ev), ...place }}
       onPointerMove={onMove}
-      onPointerLeave={onLeave}
+      onPointerEnter={(e) => e.pointerType === 'mouse' && !e.buttons && onHoverIn()}
+      onPointerLeave={(e) => {
+        onLeave(e);
+        if (e.pointerType === 'mouse') onHoverOut();
+      }}
+      onPointerDown={(e) => (pointer.current = e.pointerType)}
       onClick={(e) => {
         if ((e.target as Element).closest('a, .ev-edit')) return;
-        onToggle();
-      }}
-      onDoubleClick={(e) => {
-        e.preventDefault();
-        onEdit();
+        if (pointer.current === 'mouse') onEdit();
+        else onToggle();
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && e.target === e.currentTarget) (e.ctrlKey || e.metaKey ? onEdit : onToggle)();
+        // Enter edits, Space shows the card.
+        if (e.target !== e.currentTarget) return;
+        if (e.key === 'Enter') onEdit();
+        else if (e.key === ' ') {
+          e.preventDefault();
+          onToggle();
+        }
       }}
-      title={open ? undefined : `${ev.title}\n${meta}\nClick to open · double-click to edit`}
+      onFocus={(e) => e.currentTarget.matches(':focus-visible') && onHoverIn()}
+      aria-label={`${ev.title}, ${meta}`}
     >
       {deadline && compact && !open && <Icon name="flag" className="icon flag" />}
       <span className="ev-title">{ev.title}</span>

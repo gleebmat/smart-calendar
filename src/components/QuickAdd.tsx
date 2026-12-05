@@ -13,6 +13,7 @@ import { COLOR_KEYS, COLORS, autoColor, newId } from '../lib/model';
 import { describeRepeat } from '../lib/repeatText';
 import { store } from '../lib/store';
 import { buildSuggestions } from '../lib/suggest';
+import { useEscape } from '../lib/escape';
 import { deleteEdit, editMode, saveEdit, visible } from '../lib/editing';
 import { sourceLabel } from '../lib/subscriptions';
 import { Icon } from './Icon';
@@ -290,11 +291,15 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
     }
   }
 
+  // Esc: the open month and times first, then a pending delete question, then the card.
+  useEscape(true, () => {
+    if (pickerOpen) setPickerOpen(false);
+    else if (confirmDelete) setConfirmDelete(false);
+    else onClose();
+  });
+
   function onKey(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      onClose();
-    } else if (e.key === 'Enter' && !e.shiftKey && !saving) {
+    if (e.key === 'Enter' && !e.shiftKey && !saving) {
       const tag = (e.target as HTMLElement).tagName;
       const inNotes = (e.target as HTMLElement).dataset.notes !== undefined;
       if (tag === 'BUTTON') return;

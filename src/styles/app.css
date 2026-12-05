@@ -808,3 +808,74 @@ body.floating #root { display: block; height: auto; }
 .g-pick { font-size: 12px; font-weight: 650; color: var(--muted); margin-bottom: 2px; }
 .g-pick-row { padding: 6px 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); }
 .g-pick-row.off { opacity: .65; }
+
+/* ===================== Motion =====================
+   Small, quick movements that say what happened: where the calendar went, what just opened, what you
+   picked. Only when the system allows motion. */
+@media (prefers-reduced-motion: no-preference) {
+  /* Moving to other days: the grid comes in from the side it went to, events follow column by column. */
+  .week.slide-next .week-grid, .week.slide-next .week-head, .week.slide-next .allday-row { animation: slide-next .42s var(--spring); }
+  .week.slide-prev .week-grid, .week.slide-prev .week-head, .week.slide-prev .allday-row { animation: slide-prev .42s var(--spring); }
+  .week.slide-next .ev, .week.slide-prev .ev, .week.slide-next .chip-ev, .week.slide-prev .chip-ev {
+    animation: ev-in .46s var(--spring) backwards;
+    animation-delay: calc(var(--i, 0) * 28ms + 70ms);
+  }
+
+  /* The day picked in the month on the left, when it is already on screen: its column lights up. */
+  .col-flash {
+    position: absolute; inset: 0; z-index: 1; pointer-events: none; border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--brand) 18%, transparent);
+    animation: col-flash .9s var(--ease) forwards;
+  }
+
+  /* Today's date number gives a little bounce when it comes into view. */
+  .day-head.today .dnum { animation: today-pop .6s var(--spring) .15s backwards; }
+
+  /* The month and week in the header roll in when they change. */
+  .period { animation: roll-in .36s var(--spring); }
+
+  /* The small month on the left: slides to the next or previous month; picked days spring. */
+  .mini-grid.m-next { animation: slide-next .34s var(--spring); }
+  .mini-grid.m-prev { animation: slide-prev .34s var(--spring); }
+  .mini-title { display: inline-block; animation: roll-in .32s var(--spring); }
+  .mini-day:active { transform: scale(.88); }
+  .mini-day.in-week { transition: background .3s var(--ease), transform var(--speed) var(--ease-bounce); }
+  .mini-day.today { animation: today-pop .6s var(--spring) backwards; }
+
+  /* Lists on the left (deadlines, up next) arrive one after another. */
+  .list .list-item { animation: rise .36s var(--spring) backwards; }
+  .list .list-item:nth-child(2) { animation-delay: 40ms; }
+  .list .list-item:nth-child(3) { animation-delay: 80ms; }
+  .list .list-item:nth-child(4) { animation-delay: 120ms; }
+  .list .list-item:nth-child(n + 5) { animation-delay: 160ms; }
+  .list-item { transition: transform var(--speed) var(--spring), background var(--speed); }
+  .list-item:hover { transform: translateX(3px); }
+
+  /* Buttons and choices answer the press. */
+  .seg button { transition: background var(--speed), color var(--speed), box-shadow var(--speed), transform var(--speed) var(--spring); }
+  .seg button:active { transform: scale(.94); }
+  .seg button.on { animation: seg-on .32s var(--spring); }
+  .picker-days button, .picker button, .weekdays button { transition: background var(--speed), color var(--speed), transform var(--speed) var(--spring); }
+  .picker-days button:active, .weekdays button:active, .mgrid-days button:active { transform: scale(.9); }
+  .picker-days button.on, .weekdays button.on, .mgrid-days button.on { animation: seg-on .3s var(--spring); }
+
+  /* Notes and messages inside the card slide in. */
+  .synced-note, .qa .error, .save-error { animation: drop .26s var(--spring); }
+  .when-preview, .check { animation: fade .2s var(--ease); }
+
+  /* The event card on hover grows out of the event. */
+  .chip-pop { transform-origin: top left; }
+
+  /* The now line breathes, gently. */
+  .now-line::before { animation: now-pulse 2.4s var(--ease) infinite; }
+}
+
+@keyframes slide-next { from { opacity: 0; transform: translateX(42px); } }
+@keyframes slide-prev { from { opacity: 0; transform: translateX(-42px); } }
+@keyframes ev-in { from { opacity: 0; transform: translateY(8px) scale(.96); } }
+@keyframes col-flash { 0% { opacity: 0; } 25% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes today-pop { 0% { transform: scale(.6); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@keyframes roll-in { from { opacity: 0; transform: translateY(-6px); } }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+@keyframes seg-on { 0% { transform: scale(.92); } 60% { transform: scale(1.04); } 100% { transform: scale(1); } }
+@keyframes now-pulse { 0%, 100% { box-shadow: 0 0 0 4px var(--brand-soft); } 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--brand) 10%, transparent); } }

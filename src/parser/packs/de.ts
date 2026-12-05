@@ -67,6 +67,7 @@ export const de: LanguagePack = {
       /(?<![\p{L}])(?:(?:an\s+)?werktags?|an\s+werktagen|(?:jeweils\s+)?mo(?:ntag)?\.?\s*(?:-|–|—|bis)\s*fr(?:eitag)?\.?)(?![\p{L}])/iu,
     weekly: /(?<![\p{L}])(?:wöchentlich|jede\s+woche|einmal\s+(?:pro|die|in\s+der)\s+woche)(?![\p{L}])/iu,
     biweekly: /(?<![\p{L}])(?:zweiwöchentlich|alle\s+(?:zwei|2)\s+wochen|jede\s+zweite\s+woche)(?![\p{L}])/iu,
+    yearly: /(?<![\p{L}])(?:jährlich|jaehrlich|jedes\s+jahr|einmal\s+(?:im|pro)\s+jahr)(?![\p{L}])/iu,
     monthly: /(?<![\p{L}])(?:monatlich|jeden\s+monat|einmal\s+(?:im|pro)\s+monat)(?![\p{L}])/iu,
     everyDay: new RegExp(`(?<![\\p{L}])(?:jeden|immer)\\s+(?:(zweiten|2\\.)\\s+)?(${TAGE})(?![\\p{L}])`, 'iu'),
     pluralDays: new RegExp(
