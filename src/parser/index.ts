@@ -378,7 +378,7 @@ const TIME_THEN_MONTH = new RegExp(
   'giu',
 );
 
-const REPEAT_KEYS = ['daily', 'weekdays', 'weekly', 'biweekly', 'monthly', 'everyDay', 'pluralDays'] as const;
+const REPEAT_KEYS = ['daily', 'weekdays', 'weekly', 'biweekly', 'monthly', 'yearly', 'everyDay', 'pluralDays'] as const;
 const UNTIL_DATE = new RegExp(
   `\\s(?=(?:until|till|thru|through|bis(?:\\s+(?:zum|einschließlich))?)\\s+(?:\\d{1,2}(?:st|nd|rd|th|\\.)?\\s*(?:${MONTH_WORDS}|\\d{1,2}\\.)|(?:${MONTH_WORDS})(?![\\p{L}])))`,
   'giu',

@@ -8,7 +8,7 @@
  *             the original ("replaces" it). A deletion is such an event marked hidden. Being SMAC's own
  *             events, both travel to the user's other devices with the rest of the SMAC calendar.
  */
-import { deleteGoogleEvent, googleWritable, saveGoogleEvent } from './accounts';
+import { AccountError, deleteGoogleEvent, googleWritable, saveGoogleEvent } from './accounts';
 import type { CalendarEvent, EventDraft } from './model';
 import { store } from './store';
 
@@ -38,8 +38,14 @@ export function visible(events: CalendarEvent[]): CalendarEvent[] {
 /** Saves an edit of `existing` (from anywhere). Own events go through the caller's usual path instead. */
 export async function saveEdit(existing: CalendarEvent, draft: EventDraft): Promise<CalendarEvent> {
   const mode = editMode(existing);
-  if (mode === 'google') return saveGoogleEvent(existing, draft);
-  if (mode === 'local') {
+  if (mode === 'google') {
+    try {
+      return await saveGoogleEvent(existing, draft);
+    } catch (err) {
+      if (!lockedInGoogle(err)) throw err;
+    }
+  }
+  if (mode !== 'own') {
     // A stand-in of SMAC's own: no id from the source, no source, and the key of what it replaces.
     return store.save({ ...draft, id: undefined, externalId: undefined, externalSource: undefined, seriesId: undefined, repeatLabel: undefined, replaces: externalKey(existing)! });
   }
@@ -49,8 +55,14 @@ export async function saveEdit(existing: CalendarEvent, draft: EventDraft): Prom
 /** Deletes an event from anywhere (one occurrence; series are handled by the caller). */
 export async function deleteEdit(existing: CalendarEvent): Promise<void> {
   const mode = editMode(existing);
-  if (mode === 'google') return deleteGoogleEvent(existing);
-  if (mode === 'local') {
+  if (mode === 'google') {
+    try {
+      return await deleteGoogleEvent(existing);
+    } catch (err) {
+      if (!lockedInGoogle(err)) throw err;
+    }
+  }
+  if (mode !== 'own') {
     const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = existing;
     await store.save({ ...rest, externalId: undefined, externalSource: undefined, seriesId: undefined, repeatLabel: undefined, replaces: externalKey(existing)!, hidden: true });
     return;
@@ -61,6 +73,14 @@ export async function deleteEdit(existing: CalendarEvent): Promise<void> {
     return;
   }
   await store.remove(existing.id);
+}
+
+/**
+ * Google refuses changes to some of its events though the calendar is writable: birthdays (they belong
+ * to the contact) and events Gmail made. Those are edited the way link events are, as SMAC stand-ins.
+ */
+export function lockedInGoogle(err: unknown): boolean {
+  return err instanceof AccountError && err.status === 400 && /event type|birthday|fromGmail/i.test(err.message);
 }
 
 /**

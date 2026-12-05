@@ -163,7 +163,14 @@ const dueAt = (e: CalendarEvent) => (e.allDay ? addDays(startOfDay(new Date(e.st
 
 function MiniMonth({ days, events, now, onPickDay }: Omit<Props, 'onOpen' | 'className' | 'onCalendars'>) {
   const middle = days[Math.floor(days.length / 2)];
-  const [month, setMonth] = useState(() => startOfMonth(middle));
+  const [month, setMonthNow] = useState(() => startOfMonth(middle));
+  // Which way the month last moved, so the grid slides in from that side.
+  const [dir, setDir] = useState<'next' | 'prev' | null>(null);
+  const setMonth = (m: Date) => {
+    if (m.getTime() === month.getTime()) return;
+    setDir(m > month ? 'next' : 'prev');
+    setMonthNow(m);
+  };
   const shownFrom = days[0].getTime();
   const shownTo = addDays(days[days.length - 1], 1).getTime();
 
@@ -193,12 +200,12 @@ function MiniMonth({ days, events, now, onPickDay }: Omit<Props, 'onOpen' | 'cla
         <button aria-label="Previous month" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}>
           <Icon name="prev" />
         </button>
-        <span>{formatMonthYear(month)}</span>
+        <span key={month.getTime()} className="mini-title">{formatMonthYear(month)}</span>
         <button aria-label="Next month" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}>
           <Icon name="next" />
         </button>
       </div>
-      <div className="mini-grid">
+      <div className={`mini-grid ${dir ? `m-${dir}` : ''}`} key={month.getTime()}>
         {cells.slice(0, 7).map((d) => (
           <span key={`h${d.getDay()}`} className="dow">{formatWeekday(d).slice(0, 2)}</span>
         ))}

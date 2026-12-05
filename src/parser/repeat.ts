@@ -86,6 +86,7 @@ export function detectRepeat<H extends RepeatHit>(text: string, hits: H[], packs
         [w.daily, 'daily', 1],
         [w.weekly, 'weekly', 1],
         [w.monthly, 'monthly', 1],
+        [w.yearly, 'yearly', 1],
       ];
       for (const [re, freq, interval] of simple) {
         const m = re.exec(text);
@@ -174,7 +175,8 @@ export function periodEnd(start: Date, period: NonNullable<FoundRepeat<RepeatHit
 export function occurrences(first: Date, repeat: Repeat, limit = 400): Date[] {
   const out: Date[] = [];
   const hardEnd = new Date(first);
-  hardEnd.setFullYear(hardEnd.getFullYear() + 2);
+  // Yearly events (birthdays) look further ahead: ten years, not two.
+  hardEnd.setFullYear(hardEnd.getFullYear() + (repeat.freq === 'yearly' ? 10 : 2));
   const until = repeat.until && repeat.until < hardEnd ? repeat.until : hardEnd;
   const max = Math.min(limit, repeat.count ?? limit);
   const push = (d: Date) => {
@@ -183,6 +185,18 @@ export function occurrences(first: Date, repeat: Repeat, limit = 400): Date[] {
 
   if (repeat.freq === 'daily') {
     for (let d = new Date(first); d <= until && out.length < max; d.setDate(d.getDate() + repeat.interval)) push(d);
+  } else if (repeat.freq === 'yearly') {
+    for (let k = 0; out.length < max; k += repeat.interval) {
+      const d = new Date(first);
+      d.setDate(1);
+      d.setFullYear(first.getFullYear() + k);
+      // 29 February only falls in leap years.
+      const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+      if (first.getDate() > last) continue;
+      d.setDate(first.getDate());
+      if (d > until) break;
+      push(d);
+    }
   } else if (repeat.freq === 'monthly') {
     for (let k = 0; out.length < max; k += repeat.interval) {
       const d = new Date(first);

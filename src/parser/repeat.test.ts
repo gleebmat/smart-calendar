@@ -92,6 +92,34 @@ describe('repeating events', () => {
     expect(all.map(day)).toEqual(['2027-01-31', '2027-03-31', '2027-05-31', '2027-07-31']);
   });
 
+  it('yearly: a birthday every year', () => {
+    const e = p("Mum's birthday 14 March every year");
+    expect(e.title).toBe("Mum's birthday");
+    expect(e.repeat).toMatchObject({ freq: 'yearly', interval: 1 });
+    expect(day(e.start)).toBe('2027-03-14');
+    const all = occurrences(e.start!, e.repeat!);
+    expect(all).toHaveLength(11); // ten years ahead
+    expect(all.slice(0, 3).map(day)).toEqual(['2027-03-14', '2028-03-14', '2029-03-14']);
+  });
+
+  it('yearly words: annually, yearly, jährlich, jedes Jahr', () => {
+    expect(p('Tax return annually 31 July').repeat?.freq).toBe('yearly');
+    expect(p('Anniversary dinner 5 June 19:00 yearly').repeat?.freq).toBe('yearly');
+    expect(parseEvent('Steuererklärung jährlich am 31. Juli', { now }).repeat?.freq).toBe('yearly');
+    expect(parseEvent('Hochzeitstag 5. Juni jedes Jahr', { now }).repeat?.freq).toBe('yearly');
+  });
+
+  it('"Yearly review" at the start is a name, not a rule', () => {
+    const e = p('Yearly review on Friday 14:00');
+    expect(e.title).toBe('Yearly review');
+    expect(e.repeat).toBeNull();
+  });
+
+  it('yearly on 29 February only in leap years', () => {
+    const all = occurrences(new Date(2028, 1, 29), { freq: 'yearly', interval: 1, days: [], until: null, count: 3 });
+    expect(all.map(day)).toEqual(['2028-02-29', '2032-02-29', '2036-02-29']);
+  });
+
   it('count limits occurrences', () => {
     const e = p('Swimming lessons every Saturday 10am 8 times');
     expect(e.title).toBe('Swimming lessons');
