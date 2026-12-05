@@ -59,9 +59,18 @@ export function detectRepeat<H extends RepeatHit>(text: string, hits: H[], packs
     let range: Range | null = null;
     const base = { interval: 1, days: [] as number[], until: null, count: null };
 
-    const every = w.everyDay.exec(text);
-    const plural = w.pluralDays.exec(text);
-    const weekdays = w.weekdays.exec(text);
+    // "every 2 weeks on Friday", "alle zwei Wochen freitags": every other week on those days.
+    const everyOther = w.biweeklyOn.exec(text);
+    if (everyOther) {
+      const days = dayNumbers(everyOther[1], w.dayNames);
+      if (days.length) {
+        repeat = { ...base, freq: 'weekly', interval: 2, days };
+        range = [everyOther.index, everyOther.index + everyOther[0].length];
+      }
+    }
+    const every = repeat ? null : w.everyDay.exec(text);
+    const plural = repeat ? null : w.pluralDays.exec(text);
+    const weekdays = repeat ? null : w.weekdays.exec(text);
     if (every) {
       const days = dayNumbers(every[2], w.dayNames);
       if (days.length) {

@@ -13,8 +13,11 @@ const WOCHENTAGE = [
   ['montag'], ['dienstag'], ['mittwoch'], ['donnerstag'], ['freitag'], ['samstag', 'sonnabend'], ['sonntag'],
 ];
 
-const TAG = `(?:${WOCHENTAGE.flat().join('|')})s?`;
-const TAGE = `${TAG}(?:\\s*(?:,|und|&|\\+|/)\\s*${TAG})*`;
+// In repeat rules short names count too ("jeden Mo und Do"); "so" only where it can't be the word "so".
+const KURZ = ['mo', 'di', 'mi', 'do', 'fr', 'sa', 'so'];
+const TAG_R = `(?:(?:${WOCHENTAGE.flat().join('|')})s?|(?:mo|di|mi|do|fr|sa)\\.?|so(?:\\.|(?!\\s+(?:weiter|wie|dass|viel|lange|bald|oft|gut|sehr)(?![\\p{L}]))))`;
+const TAGE = `${TAG_R}(?:\\s*(?:,|und|&|\\+|/)\\s*${TAG_R})*`;
+const REPEAT_TAGE = WOCHENTAGE.map((alts, i) => [...alts, KURZ[i]]);
 const ZAHL = 'ein|einen|eine|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf';
 
 export const de: LanguagePack = {
@@ -67,17 +70,21 @@ export const de: LanguagePack = {
       /(?<![\p{L}])(?:(?:an\s+)?werktags?|an\s+werktagen|(?:jeweils\s+)?mo(?:ntag)?\.?\s*(?:-|–|—|bis)\s*fr(?:eitag)?\.?)(?![\p{L}])/iu,
     weekly: /(?<![\p{L}])(?:wöchentlich|jede\s+woche|einmal\s+(?:pro|die|in\s+der)\s+woche)(?![\p{L}])/iu,
     biweekly: /(?<![\p{L}])(?:zweiwöchentlich|alle\s+(?:zwei|2)\s+wochen|jede\s+zweite\s+woche)(?![\p{L}])/iu,
+    biweeklyOn: new RegExp(
+      `(?<![\\p{L}])(?:zweiwöchentlich|alle\\s+(?:zwei|2)\\s+wochen|jede\\s+zweite\\s+woche)\\s+(?:(?:am|immer)\\s+)?(${TAGE})(?![\\p{L}])`,
+      'iu',
+    ),
     yearly: /(?<![\p{L}])(?:jährlich|jaehrlich|jedes\s+jahr|einmal\s+(?:im|pro)\s+jahr)(?![\p{L}])/iu,
     monthly: /(?<![\p{L}])(?:monatlich|jeden\s+monat|einmal\s+(?:im|pro)\s+monat)(?![\p{L}])/iu,
     everyDay: new RegExp(`(?<![\\p{L}])(?:jeden|immer)\\s+(?:(zweiten|2\\.)\\s+)?(${TAGE})(?![\\p{L}])`, 'iu'),
     pluralDays: new RegExp(
-      `(?<![\\p{L}])(?:immer\\s+)?((?:montags|dienstags|mittwochs|donnerstags|freitags|samstags|sonnabends|sonntags)(?:\\s*(?:,|und|&|\\+|/)\\s*${TAG})*)(?![\\p{L}])`,
+      `(?<![\\p{L}])(?:immer\\s+)?((?:montags|dienstags|mittwochs|donnerstags|freitags|samstags|sonnabends|sonntags)(?:\\s*(?:,|und|&|\\+|/)\\s*${TAG_R})*)(?![\\p{L}])`,
       'iu',
     ),
-    dayNames: WOCHENTAGE,
+    dayNames: REPEAT_TAGE,
     until: /(?:bis(?:\s+(?:zum|einschließlich|inkl\.?))?|endet(?:\s+am)?)\s*$/iu,
     forPeriod: new RegExp(`(?<![\\p{L}])für\\s+(?:die\\s+(?:nächsten|kommenden)\\s+)?(\\d+|${ZAHL})\\s+(wochen?|monate?n?|jahre?n?)(?![\\p{L}])`, 'iu'),
-    count: /(?<![\p{L}\d])(\d+)\s*(?:mal|termine)(?![\p{L}])/iu,
+    count: /(?<![\p{L}\d])(\d+)\s*-?\s*(?:mal|termine)(?![\p{L}])/iu,
     numbers: { ein: 1, einen: 1, eine: 1, zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, elf: 11, zwölf: 12 },
     weekUnit: /^woche/i,
     monthUnit: /^monat/i,
