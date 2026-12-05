@@ -1,6 +1,6 @@
 [package]
 name = "smart-calendar"
-version = "0.2.3"
+version = "0.2.4"
 description = "SMAC: select text anywhere, press Ctrl+E, get a calendar event."
 edition = "2021"
 

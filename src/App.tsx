@@ -69,6 +69,8 @@ export function CalendarApp() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [menuOpen, setMenuOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  // A toast after a quick delete can take it back for a few seconds.
+  const [undo, setUndo] = useState<{ run: () => Promise<void> } | null>(null);
   const [calendarsOpen, setCalendarsOpen] = useState(false);
   const busy = !!modal || calendarsOpen || drawer; // a dialog is open: shortcuts and paste belong to it
 
@@ -107,10 +109,13 @@ export function CalendarApp() {
   }, []);
 
   useEffect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => setToast(null), 3200);
+    if (!toast) {
+      setUndo(null);
+      return;
+    }
+    const t = setTimeout(() => setToast(null), undo ? 7000 : 3200);
     return () => clearTimeout(t);
-  }, [toast]);
+  }, [toast, undo]);
 
   const showSaved = useCallback((ev: { id: string; start: string }) => {
     setFreshId(ev.id);
@@ -144,7 +149,7 @@ export function CalendarApp() {
       }
       if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
       // Keys taken by the arrow navigation, or pressed inside a card or panel, aren't the calendar's.
-      if (e.defaultPrevented || (e.target as HTMLElement).closest('[role="dialog"], .overlay')) return;
+      if (e.defaultPrevented || (e.target as HTMLElement).closest('[role="dialog"], [role="menu"], .overlay')) return;
       if (e.key === 'n' || e.key === '/') {
         e.preventDefault();
         open({});
@@ -380,6 +385,10 @@ export function CalendarApp() {
           onOpen={(ev) => open({ existing: ev })}
           onSlot={(slot) => open({ slot })}
           onSwipe={go}
+          onDeleted={(message, back) => {
+            setUndo(back ? { run: back } : null);
+            setToast(message);
+          }}
           onPickDay={(d) => {
             setSlide(d > anchor ? 'next' : 'prev');
             setAnchor(startOfDay(d));
@@ -418,7 +427,22 @@ export function CalendarApp() {
 
       {toast && (
         <div className="toasts" role="status">
-          <div className="toast">{toast}</div>
+          <div className="toast">
+            {toast}
+            {undo && (
+              <button
+                type="button"
+                onClick={() => {
+                  const back = undo;
+                  setUndo(null);
+                  setToast(null);
+                  void back.run().then(() => setToast('Restored'));
+                }}
+              >
+                Undo
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
