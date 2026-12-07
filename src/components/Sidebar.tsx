@@ -26,8 +26,8 @@ export function Sidebar({ days, className = '', events, now, onPickDay, onOpen, 
   const upcoming = useMemo(
     () =>
       events
-        // Only today and tomorrow: what is on now or still to come before the day after tomorrow.
-        .filter((e) => e.kind === 'event' && new Date(e.end) >= now && new Date(e.start) < addDays(startOfDay(now), 2))
+        // What is on now or starts within the next 24 hours.
+        .filter((e) => e.kind === 'event' && new Date(e.end) >= now && +new Date(e.start) < +now + 24 * 3600_000)
         .sort((a, b) => +new Date(a.start) - +new Date(b.start))
         .filter(firstOfSeries())
         .slice(0, 20),
@@ -75,7 +75,7 @@ export function Sidebar({ days, className = '', events, now, onPickDay, onOpen, 
           Up next{upcoming.length > 3 && <span className="count">{upcoming.length}</span>}
         </div>
         <div className="list">
-          {upcoming.length === 0 && <div className="list-empty">Nothing today or tomorrow.</div>}
+          {upcoming.length === 0 && <div className="list-empty">Nothing in the next 24 hours.</div>}
           {upcoming.map((e) => {
             const s = new Date(e.start);
             const live = s <= now && new Date(e.end) > now;

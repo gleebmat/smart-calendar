@@ -115,13 +115,38 @@ function inScope(t: HTMLElement, key: string): boolean | null {
   return true; // the first or last control: stay
 }
 
+const pending = new Map<Element, number>();
+let settle: ReturnType<typeof setTimeout> | undefined;
+
+/** ↑ ↓ with no event to go to: the hours scroll, as if the week had been clicked first. */
+function scrollHours(main: Element, key: string): boolean | null {
+  if (key !== 'ArrowUp' && key !== 'ArrowDown') return null;
+  const grid = main.querySelector<HTMLElement>('.week-scroll');
+  if (!grid) return null;
+  const hour = parseFloat(getComputedStyle(grid).getPropertyValue('--hour')) || 50;
+  return scrollGrid(grid, (key === 'ArrowDown' ? 2 : -2) * hour);
+}
+
+/** Scrolls the hours by `by` pixels, smoothly. */
+function scrollGrid(grid: HTMLElement, by: number): boolean {
+  // Quick presses add up: each goes on from where the last one is heading, not from where the smooth
+  // scroll happens to be right now.
+  const from = pending.get(grid) ?? grid.scrollTop;
+  const to = Math.max(0, Math.min(grid.scrollHeight - grid.clientHeight, from + by));
+  pending.set(grid, to);
+  clearTimeout(settle);
+  settle = setTimeout(() => pending.delete(grid), 450);
+  grid.scrollTo({ top: to });
+  return true;
+}
+
 /** The calendar: from event to event. Returns null to let the week change (no event that way). */
 function inCalendar(t: HTMLElement, key: string): boolean | null {
   const here = t.closest<HTMLElement>(EVENTS);
   const main = document.querySelector('main');
   if (!main) return null;
   const events = [...main.querySelectorAll<HTMLElement>(EVENTS)].filter(visible);
-  if (!events.length) return null;
+  if (!events.length) return scrollHours(main, key);
   // Each event knows its day (the column) and its time; all-day ones come first in their day.
   const order = events
     .map((el) => {
@@ -134,18 +159,16 @@ function inCalendar(t: HTMLElement, key: string): boolean | null {
     .sort((a, b) => a.col - b.col || Number(b.chip) - Number(a.chip) || a.at - b.at);
 
   if (!here) {
-    if (key !== 'ArrowDown' && key !== 'ArrowUp') return null;
-    // Nothing chosen yet: start at what is on now or comes next, or the first event shown.
-    const now = Date.now();
-    const next = order.find((o) => !o.chip && Math.max(o.at, o.end) >= now);
-    return go((next ?? order[0]).el);
+    // Nothing chosen: ↑ ↓ scroll the hours (← → change the week). Tab, or a click, picks an event, and
+    // from there the arrows go from event to event.
+    return scrollHours(main, key);
   }
 
   const i = order.findIndex((o) => o.el === here);
   if (i < 0) return null;
   if (key === 'ArrowUp' || key === 'ArrowDown') {
     const j = i + (key === 'ArrowDown' ? 1 : -1);
-    return j < 0 || j >= order.length ? true : go(order[j].el);
+    return j < 0 || j >= order.length ? (scrollHours(main, key) ?? true) : go(order[j].el);
   }
   if (key !== 'ArrowLeft' && key !== 'ArrowRight') return null;
   const me = order[i];
@@ -161,6 +184,16 @@ function inCalendar(t: HTMLElement, key: string): boolean | null {
 
 export function onArrowKey(e: KeyboardEvent) {
   if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  if (e.key === 'PageUp' || e.key === 'PageDown') {
+    // Page Up / Down scroll the hours, wherever the focus is, unless a card, panel or text field has it.
+    const at = (document.activeElement as HTMLElement | null) ?? document.body;
+    if (isText(at) || at.closest(SCOPES) || document.querySelector('.overlay')) return;
+    const grid = document.querySelector<HTMLElement>('main .week-scroll');
+    if (!grid) return;
+    e.preventDefault();
+    scrollGrid(grid, (e.key === 'PageDown' ? 1 : -1) * grid.clientHeight * 0.85);
+    return;
+  }
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return;
   const t = (document.activeElement as HTMLElement | null) ?? document.body;
   if (isText(t)) return;

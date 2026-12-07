@@ -13,17 +13,8 @@ import { words } from './packs/common';
 import { alignStart, detectRepeat, periodEnd, type FoundRepeat } from './repeat';
 import type { Confidence, EventKind, LanguagePack, ParsedEvent, Repeat, Span } from './types';
 
-export type { Confidence, EventKind, LanguagePack, LineRoles, ParsedEvent, Repeat, Span, SpanRole } from './types';
+export type { Confidence, EventKind, LanguagePack, ParsedEvent, Repeat, Span, SpanRole } from './types';
 export { occurrences } from './repeat';
-import { hasLines, parseByLines } from './lines';
-export { hasLines };
-export { whenToText, withLine, type LineField, type WhenValue } from './lineEdit';
-
-/** Reads text typed line by line with Shift+Enter: title, when, where, notes (see lines.ts). */
-export function parseLines(input: string, options: ParseOptions = {}): ParsedEvent {
-  return parseByLines(input, parseEvent, options);
-}
-
 /** Languages shipped with the app. Order is only a tie-breaker; the text decides. */
 export const LANGUAGE_PACKS: LanguagePack[] = [en, de];
 

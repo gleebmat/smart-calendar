@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Calendars } from './components/Calendars';
+import { RecentChanges } from './components/RecentChanges';
 import { QuickAdd } from './components/QuickAdd';
 import type { QuickAddProps } from './components/QuickAdd';
 import { Icon } from './components/Icon';
@@ -13,6 +14,7 @@ import { fromIcs, toIcs } from './lib/ics';
 import type { CalendarEvent } from './lib/model';
 import { isTauri, QUICK_ADD_KEYS } from './lib/platform';
 import { onEventsChanged, store } from './lib/store';
+import { labelNext, loadHistory, sameKey } from './lib/history';
 import { startAccountSync } from './lib/accounts';
 import { visible } from './lib/editing';
 import { loadSubscriptions, SYNC_EVERY_MS, syncAll } from './lib/subscriptions';
@@ -72,7 +74,8 @@ export function CalendarApp() {
   // A toast after a quick delete can take it back for a few seconds.
   const [undo, setUndo] = useState<{ run: () => Promise<void> } | null>(null);
   const [calendarsOpen, setCalendarsOpen] = useState(false);
-  const busy = !!modal || calendarsOpen || drawer; // a dialog is open: shortcuts and paste belong to it
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const busy = !!modal || calendarsOpen || historyOpen || drawer; // a dialog is open: shortcuts and paste belong to it
 
   // Subscribed calendars (Google, Outlook): refresh on start and every 15 minutes, quietly.
   useEffect(() => {
@@ -145,6 +148,11 @@ export function CalendarApp() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
         e.preventDefault();
         open({ initialText: window.getSelection()?.toString() ?? '' });
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !typing) {
+        e.preventDefault();
+        void undoLast();
         return;
       }
       if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -253,12 +261,33 @@ export function CalendarApp() {
     const text = await openTextFile();
     if (!text) return;
     try {
-      const drafts = fromIcs(text);
-      const added = await store.saveMany(drafts);
-      setToast(added ? `Imported ${added} event${added === 1 ? '' : 's'}` : 'Nothing new in that file');
+      // Leave out what is already in the calendar: the same event (title, start, end), SMAC's own export
+      // read back in (its UIDs are "<id>@smac"), and copies inside the file itself.
+      const have = await store.all();
+      const ids = new Set(have.flatMap((e) => [e.id, e.externalId ?? '']).filter(Boolean));
+      const keys = new Set(visible(have).map(sameKey));
+      const drafts = fromIcs(text).filter((d) => {
+        const uid = d.externalId?.replace(/@smac(#.*)?$/, '');
+        if (uid && ids.has(uid)) return false;
+        const k = sameKey(d);
+        if (keys.has(k)) return false;
+        keys.add(k);
+        return true;
+      });
+      if (drafts.length) labelNext(`Imported ${drafts.length} event${drafts.length === 1 ? '' : 's'} from a file`);
+      const added = drafts.length ? await store.saveMany(drafts) : 0;
+      const last = loadHistory().at(-1);
+      if (added && last) setUndo({ run: async () => void (await store.undo(last.id)) });
+      setToast(added ? `Imported ${added} event${added === 1 ? '' : 's'}` : 'Nothing new in that file: all of it is already here');
     } catch {
       setToast("That file doesn't look like a calendar (.ics)");
     }
+  }
+
+  async function undoLast() {
+    const last = loadHistory().at(-1);
+    if (!last) return setToast('Nothing to undo');
+    if (await store.undo(last.id)) setToast(`Undone: ${last.label}`);
   }
 
   async function exportIcs() {
@@ -345,6 +374,14 @@ export function CalendarApp() {
                 >
                   <Icon name="sync" /> Calendars &amp; accounts…
                 </button>
+                <button
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setHistoryOpen(true);
+                  }}
+                >
+                  <Icon name="repeat" /> Recent changes &amp; undo…
+                </button>
                 <div className="menu-note">Connect Google, Outlook or iCloud, or use .ics files.</div>
               </div>
             )}
@@ -422,6 +459,12 @@ export function CalendarApp() {
       {calendarsOpen && (
         <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setCalendarsOpen(false)}>
           <Calendars onClose={() => setCalendarsOpen(false)} onToast={setToast} />
+        </div>
+      )}
+
+      {historyOpen && (
+        <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && setHistoryOpen(false)}>
+          <RecentChanges events={events} onClose={() => setHistoryOpen(false)} onToast={setToast} />
         </div>
       )}
 

@@ -2,15 +2,11 @@
  * The quick-add card: the selected text on top, coloured by which field each part went into,
  * and the fields below, already filled. Enter saves. Editing the text re-fills every field you
  * have not touched yourself; a field you edited is never overwritten.
- *
- * Typed line by line (Shift+Enter), text and fields stay one: the newest edit wins either way. A
- * changed line refills its field even if you edited that field before, and a field changed below is
- * written back into its line.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { hasLines, normalize, occurrences, parseEvent, parseLines, parseWhen, whenToText, withLine } from '../parser';
-import type { EventKind, LineField, ParsedEvent, Repeat, Span, SpanRole } from '../parser';
+import { normalize, occurrences, parseEvent, parseWhen } from '../parser';
+import type { EventKind, Repeat, Span, SpanRole } from '../parser';
 import { addMinutes, defaultStart, formatWhen, nudgeWhen, startOfDay } from '../lib/dates';
 import type { CalendarEvent, ColorKey, EventDraft } from '../lib/model';
 import { COLOR_KEYS, COLORS, autoColor, newId } from '../lib/model';
@@ -42,20 +38,8 @@ const TOUCH = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: 
 
 export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }: QuickAddProps) {
   const [source, setSource] = useState(() => (existing ? existing.source : normalize(initialText)));
-  // Line by line (title, when, where, notes) once the user starts a new line with Shift+Enter. Text
-  // that came with line breaks (pasted, captured with Ctrl+E, an event's saved text) keeps the
-  // automatic recognition, even if Shift+Enter is pressed in it later.
-  const [linesTyped, setLinesTyped] = useState(false);
-  const [linesCame, setLinesCame] = useState(() => source.includes('\n'));
-  const byLines = linesTyped && !linesCame && hasLines(source);
-  const parsed = useMemo(() => (byLines ? parseLines(source) : parseEvent(source)), [source, byLines]);
-  function onSourceChange(v: string) {
-    setSource(v);
-    if (!v.includes('\n')) {
-      setLinesTyped(false);
-      setLinesCame(false);
-    }
-  }
+  // One reading for the whole text, however many lines it has: a new line changes nothing about how it is read.
+  const parsed = useMemo(() => parseEvent(source), [source]);
 
   // Fields edited by hand in this card; the text on top never overwrites them. An existing event starts
   // with none, so retyping its text ("Gym fri 18:00") changes title, date and time in one go.
@@ -94,37 +78,11 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
     };
   }, []);
 
-  // Line by line, a field changed below is written into its line (see lineEdit.ts). The reading of
-  // that new text then only becomes the reference for the next edit; it changes no field.
-  const fromField = useRef(false);
-  function writeLine(field: LineField, value: string) {
-    const roles = parsed.lineRoles;
-    if (!byLines || !roles) return;
-    const next = withLine(source, roles, field, value);
-    if (next === source) return;
-    fromField.current = true;
-    setSource(next);
-  }
-  function writeWhen(v: { start: Date | null; end: Date | null; allDay: boolean; kind: EventKind; repeat: Repeat | null }) {
-    if (v.start) writeLine('when', whenToText({ ...v, start: v.start }, parsed.lang, new Date()));
-  }
-
   // Re-fill untouched fields whenever the source text changes.
   const firstRun = useRef(true);
-  const previous = useRef<ParsedEvent>(parsed);
   useEffect(() => {
-    const before = previous.current;
-    previous.current = parsed;
     if (firstRun.current) {
       firstRun.current = false;
-      return;
-    }
-    if (fromField.current) {
-      fromField.current = false;
-      return;
-    }
-    if (parsed.lineRoles && before.lineRoles) {
-      followLines(before);
       return;
     }
     const next = fromParsed(parsed, slot);
@@ -181,56 +139,8 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
         ),
       );
 
-  /**
-   * Line by line, the newest edit wins: every field whose line now says something else takes the new
-   * reading, even one edited by hand before. Fields whose lines didn't change keep what they have.
-   */
-  function followLines(before: ParsedEvent) {
-    const next = fromParsed(parsed, slot);
-    const changed: Field[] = [];
-    const ms = (d: Date | null) => d?.getTime() ?? null;
-    let nextTitle = title;
-    let nextKind = kind;
-    if (parsed.title !== before.title) {
-      setTitle(next.title);
-      nextTitle = next.title;
-      changed.push('title');
-    }
-    if (parsed.kind !== before.kind) {
-      setKind(next.kind);
-      nextKind = next.kind;
-      changed.push('kind');
-    }
-    if (ms(parsed.start) !== ms(before.start) || ms(parsed.end) !== ms(before.end) || parsed.allDay !== before.allDay) {
-      setStart(next.start);
-      setEnd(nextKind === 'deadline' ? next.start : next.end);
-      setAllDay(next.allDay);
-      setWhenText(null);
-      setWhenBad(false);
-      setMissingWhen(false);
-      changed.push('when');
-    }
-    if (parsed.location !== before.location) {
-      setLocation(next.location);
-      changed.push('location');
-    }
-    if (parsed.description !== before.description) {
-      setDescription(next.description);
-      changed.push('description');
-    }
-    if (!series && JSON.stringify(parsed.repeat) !== JSON.stringify(before.repeat)) {
-      setRepeat(parsed.repeat);
-      changed.push('repeat');
-    }
-    if ((changed.includes('title') || changed.includes('kind')) && !touched.has('color')) setColor(autoColor(nextTitle, nextKind));
-    if (changed.length) setTouched((t) => new Set([...t].filter((f) => !changed.includes(f))));
-  }
-
   function onWhenInput(v: string) {
     touch('when');
-    // Into the line as typed; a deadline's line keeps saying it is one.
-    const due = kind === 'deadline' && v.trim() && !/^\s*(?:due|deadline|by|until|bis|fällig|abgabe)(?![\p{L}])/iu.test(v);
-    writeLine('when', due ? `${parsed.lang === 'de' ? 'fällig' : 'due'} ${v.trim()}` : v);
     setWhenText(v);
     setMissingWhen(false);
     const r = parseWhen(v, start);
@@ -252,7 +162,6 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
     setStart(s);
     setAllDay(isAllDay);
     setEnd(kind === 'deadline' ? s : e);
-    writeWhen({ start: s, end: kind === 'deadline' ? s : e, allDay: isAllDay, kind, repeat });
   }
 
   function setKindTo(k: EventKind) {
@@ -264,7 +173,6 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
     if (k === 'deadline') e = start;
     else if (!allDay && (!end || end.getTime() === start.getTime())) e = addMinutes(start, 60);
     setEnd(e);
-    writeWhen({ start, end: e, allDay, kind: k, repeat });
   }
 
   function setAllDayTo(v: boolean) {
@@ -275,22 +183,33 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
     if (v) {
       setStart(startOfDay(start));
       setEnd(startOfDay(end ?? start));
-      writeWhen({ start: startOfDay(start), end: startOfDay(end ?? start), allDay: true, kind, repeat });
     } else {
       const s = new Date(start);
       s.setHours(9, 0, 0, 0);
       setStart(s);
       setEnd(kind === 'deadline' ? s : addMinutes(s, 60));
-      writeWhen({ start: s, end: kind === 'deadline' ? s : addMinutes(s, 60), allDay: false, kind, repeat });
     }
   }
 
+  // One save per card: a held or repeated Enter (or a double click) must not add the event twice.
+  const saved = useRef(false);
   async function save(scope: 'one' | 'following' = 'one') {
+    if (saved.current) return;
     if (!start) {
       setMissingWhen(true);
       whenRef.current?.focus();
       return;
     }
+    saved.current = true;
+    try {
+      await saveNow(scope, start);
+    } catch (e) {
+      saved.current = false; // nothing was saved: Enter may try again
+      setSaveError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function saveNow(scope: 'one' | 'following', start: Date) {
     const finalEnd = kind === 'deadline' ? start : (end ?? start);
     const duration = Math.max(0, finalEnd.getTime() - start.getTime());
     const draft: EventDraft = {
@@ -317,8 +236,6 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
       setSaveError(null);
       try {
         onSaved(await saveEdit(existing, draft));
-      } catch (e) {
-        setSaveError(e instanceof Error ? e.message : String(e));
       } finally {
         setSaving(false);
       }
@@ -384,6 +301,13 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
 
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Enter' && !e.shiftKey && !saving) {
+      // The month and times are open: Enter takes what they show and closes them; the next Enter saves.
+      if (pickerOpen && !(e.ctrlKey || e.metaKey) && (e.target as HTMLElement).closest('.when-field')) {
+        e.preventDefault();
+        setPickerOpen(false);
+        whenRef.current?.focus();
+        return;
+      }
       const tag = (e.target as HTMLElement).tagName;
       const inNotes = (e.target as HTMLElement).dataset.notes !== undefined;
       if (tag === 'BUTTON') return;
@@ -414,22 +338,17 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             ref={sourceRef}
             value={source}
             spans={parsed.spans}
-            spanBase={parsed.spanBase}
-            onChange={onSourceChange}
-            onLineBreak={() => setLinesTyped(true)}
-            onPasteLines={() => setLinesCame(true)}
+            onChange={setSource}
             placeholder={
               existing
                 ? 'Retype to change it all at once: “Gym fri 18:00 at FitX”'
-                : `Type or paste anything: “Dentist Tue 14:00”, “Abgabe bis 15.12.” ${TOUCH ? "↵" : "Shift+↵"} puts when and where on lines of their own.`
+                : 'Type or paste anything: “Dentist Tue 14:00”, “Abgabe bis 15.12.”'
             }
           />
           <div className="qa-legend" aria-hidden="true">
-            {byLines && <span className="lines-on">line by line:</span>}
             <span className="title"><i />title</span>
             <span className="when"><i />when</span>
             <span className="location"><i />where</span>
-            {byLines && <span className="lines-on">then notes</span>}
           </div>
       </>
 
@@ -445,7 +364,6 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             onChange={(v) => {
               touch('title');
               setTitle(v);
-              writeLine('title', v);
               if (!touched.has('color')) setColor(autoColor(v, kind));
             }}
           />
@@ -525,7 +443,6 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             onChange={(v) => {
               touch('location');
               setLocation(v);
-              writeLine('location', v);
             }}
           />
           {lowFields.has('location') && <span className="check">check</span>}
@@ -580,7 +497,6 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             onChange={(r) => {
               touch('repeat');
               setRepeat(r);
-              writeWhen({ start, end, allDay, kind, repeat: r });
             }}
           />
         )}
@@ -595,7 +511,6 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
             onChange={(e) => {
               touch('description');
               setDescription(e.target.value);
-              writeLine('notes', e.target.value);
             }}
           />
         </label>
@@ -687,21 +602,13 @@ function SourceInput({
   ref,
   value,
   spans,
-  spanBase,
   onChange,
-  onLineBreak,
-  onPasteLines,
   placeholder,
 }: {
   ref: React.Ref<HTMLTextAreaElement>;
   value: string;
   spans: Span[];
-  spanBase?: 'normalized' | 'raw';
   onChange: (v: string) => void;
-  /** Shift+Enter: the user starts a line of their own. */
-  onLineBreak: () => void;
-  /** Text with line breaks was pasted. */
-  onPasteLines: () => void;
   placeholder: string;
 }) {
   const mirror = useRef<HTMLDivElement>(null);
@@ -715,7 +622,7 @@ function SourceInput({
     el.style.height = `${el.scrollHeight + 3}px`;
   }, [value]);
 
-  const pieces = useMemo(() => paint(value, spans, spanBase), [value, spans, spanBase]);
+  const pieces = useMemo(() => paint(value, spans), [value, spans]);
 
   return (
     <div className="qa-source">
@@ -744,16 +651,8 @@ function SourceInput({
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key !== 'Enter' || e.ctrlKey || e.metaKey || e.altKey) return;
-          if (e.shiftKey) onLineBreak();
-          else if (TOUCH) {
-            // A phone keyboard has no Shift+Enter: there Enter starts the next line, and Save saves.
-            e.stopPropagation();
-            onLineBreak();
-          }
-        }}
-        onPaste={(e) => {
-          if (/[\r\n]/.test(e.clipboardData.getData('text'))) onPasteLines();
+          // A phone keyboard has no Shift+Enter: there Enter starts a new line, and Save saves.
+          if (e.key === 'Enter' && TOUCH && !e.ctrlKey && !e.metaKey && !e.altKey) e.stopPropagation();
         }}
         onScroll={(e) => mirror.current && (mirror.current.scrollTop = e.currentTarget.scrollTop)}
       />
@@ -765,11 +664,10 @@ function SourceInput({
  * Spans index the parser's normalised text; the textarea shows the raw text. Walk both strings to map
  * one onto the other (normalising only drops characters or swaps a space-like one for a space).
  */
-function paint(raw: string, spans: Span[], base: 'normalized' | 'raw' = 'normalized'): { text: string; role: SpanRole | null }[] {
-  const norm = base === 'raw' ? raw : normalize(raw);
+function paint(raw: string, spans: Span[]): { text: string; role: SpanRole | null }[] {
+  const norm = normalize(raw);
   const toRaw: number[] = [];
-  if (base === 'raw') for (let i = 0; i < raw.length; i++) toRaw[i] = i;
-  else for (let i = 0, j = 0; i < raw.length && j < norm.length; i++) {
+  for (let i = 0, j = 0; i < raw.length && j < norm.length; i++) {
     const same = raw[i] === norm[j] || (norm[j] === ' ' && /\s/.test(raw[i]) && raw[i] !== '\n');
     if (same) toRaw[j++] = i;
   }

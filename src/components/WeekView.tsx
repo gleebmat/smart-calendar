@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useEscape } from '../lib/escape';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import {
@@ -373,6 +373,19 @@ function DayColumn({
   );
 }
 
+// The card under the mouse (or the keyboard) is always in front: each one raised goes above the last.
+// A card that is still shrinking back keeps its place until it is done, behind the newer one.
+let topZ = 40;
+function raise(el: HTMLElement) {
+  if (topZ > 100000) topZ = 40;
+  el.style.zIndex = String(++topZ);
+}
+function lower(el: HTMLElement) {
+  if (el.matches(':hover, :focus-visible') || el.getAttribute('aria-expanded') === 'true') return;
+  if (el.getAnimations().some((a) => a.playState === 'running' && a.effect instanceof KeyframeEffect && a.effect.target === el)) return;
+  el.style.zIndex = '';
+}
+
 function EventCard({
   p, now, fresh, open, alignRight, onToggle, onHoverIn, onHoverOut, onEdit, onDelete,
 }: {
@@ -390,6 +403,43 @@ function EventCard({
 }) {
   const { ev } = p;
   const pointer = useRef<string>('mouse');
+  const box = useRef<HTMLDivElement>(null);
+  // Where the card was in the last frame. When it opens or closes, it grows (or shrinks) from there to
+  // its new place in one smooth step, instead of jumping to the new size.
+  const last = useRef<{ left: number; top: number; width: number; height: number; padding: string } | null>(null);
+  const wasOpen = useRef(open);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const now = { left: el.offsetLeft, top: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight, padding: getComputedStyle(el).padding };
+    const from = last.current;
+    last.current = now;
+    if (wasOpen.current === open || !from) return;
+    wasOpen.current = open;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    if (from.width === now.width && from.height === now.height && from.left === now.left) return;
+    el.style.overflow = 'hidden';
+    // Opening: in front at once. Shrinking back: keeps its place in the stack, so the card the mouse is on
+    // now (raised later, so higher) stays in front of it.
+    if (open) raise(el);
+    const a = el.animate(
+      [
+        { left: `${from.left}px`, width: `${from.width}px`, height: `${from.height}px`, padding: from.padding },
+        { left: `${now.left}px`, width: `${now.width}px`, height: `${now.height}px`, padding: now.padding },
+      ],
+      { duration: open ? 240 : 170, easing: 'cubic-bezier(.2, .8, .2, 1)' },
+    );
+    const done = () => {
+      el.style.overflow = '';
+      lower(el);
+      if (box.current) {
+        const b = box.current;
+        last.current = { left: b.offsetLeft, top: b.offsetTop, width: b.offsetWidth, height: b.offsetHeight, padding: getComputedStyle(b).padding };
+      }
+    };
+    a.onfinish = done;
+    a.oncancel = done;
+  });
   const start = new Date(ev.start);
   const end = new Date(ev.end);
   const height = p.bottom - p.top;
@@ -434,15 +484,22 @@ function EventCard({
 
   return (
     <div
+      ref={box}
       role="button"
       tabIndex={0}
       aria-expanded={open}
       className={`ev ${compact && !open ? 'compact' : ''} ${deadline ? 'deadline' : ''} ${end < now ? 'past' : ''} ${fresh ? 'fresh' : ''} ${open ? 'expanded' : ''}`}
       style={{ ['--c' as string]: colorOf(ev), ...place }}
       onPointerMove={onMove}
-      onPointerEnter={(e) => e.pointerType === 'mouse' && !e.buttons && onHoverIn()}
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'mouse' || e.buttons) return;
+        raise(e.currentTarget);
+        onHoverIn();
+      }}
       onPointerLeave={(e) => {
         onLeave(e);
+        const el = e.currentTarget;
+        setTimeout(() => lower(el), 400);
         if (e.pointerType === 'mouse') onHoverOut();
       }}
       onPointerDown={(e) => (pointer.current = e.pointerType)}
@@ -468,7 +525,11 @@ function EventCard({
         e.preventDefault();
         onDelete(e.clientX, e.clientY);
       }}
-      onFocus={(e) => e.currentTarget.matches(':focus-visible') && onHoverIn()}
+      onFocus={(e) => {
+        if (!e.currentTarget.matches(':focus-visible')) return;
+        raise(e.currentTarget);
+        onHoverIn();
+      }}
       onBlur={(e) => {
         // Moving on with the keyboard closes the card (unless the focus went into it, to its Edit button).
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onHoverOut();

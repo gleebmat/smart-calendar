@@ -4,6 +4,7 @@
  */
 import type { CalendarEvent, EventDraft } from './model';
 import { newId } from './model';
+import { withHistory } from './history';
 import { isTauri } from './platform';
 
 export interface EventStore {
@@ -345,4 +346,5 @@ export function onEventsChanged(cb: () => void): () => void {
   };
 }
 
-export const store: EventStore = isTauri ? new SqliteStore() : new LocalStore();
+/** Every write the user makes is kept in the recent changes, so it can be undone (lib/history.ts). */
+export const store = withHistory(isTauri ? new SqliteStore() : new LocalStore());
