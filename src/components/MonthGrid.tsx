@@ -5,6 +5,7 @@
  */
 import { useRef, useState } from 'react';
 import { addDays, formatMonthYear, formatWeekday, sameDay, startOfMonth, startOfWeek } from '../lib/dates';
+import { useSwipe } from '../lib/gestures';
 import { Icon } from './Icon';
 
 export function MonthGrid({
@@ -25,12 +26,13 @@ export function MonthGrid({
   const minDay = min && new Date(min.getFullYear(), min.getMonth(), min.getDate());
   // Touchpads send dozens of small wheel events per gesture: add them up, one month per 60 px, then rest.
   const wheel = useRef({ sum: 0, until: 0 });
-  const swipe = useRef<{ x: number; y: number } | null>(null);
-  const swiped = useRef(false); // the click that ends a swipe must not also pick a day
+  // A sideways swipe (finger or mouse): the days follow it, then the next month slides in.
+  const daysRef = useRef<HTMLDivElement>(null);
+  const swipe = useSwipe({ onSwipe: (dir) => move(dir), live: daysRef, mouse: true });
 
   return (
     <div
-      className="mgrid"
+      className="mgrid swipe-x"
       onWheel={(e) => {
         const w = wheel.current;
         const now = performance.now();
@@ -41,23 +43,7 @@ export function MonthGrid({
         w.sum = 0;
         w.until = now + 220;
       }}
-      onPointerDown={(e) => (swipe.current = { x: e.clientX, y: e.clientY })}
-      onPointerUp={(e) => {
-        const s = swipe.current;
-        swipe.current = null;
-        if (!s) return;
-        const dx = e.clientX - s.x;
-        if (Math.abs(dx) > 50 && Math.abs(e.clientY - s.y) < 40) {
-          swiped.current = true;
-          move(dx < 0 ? 1 : -1);
-        }
-      }}
-      onClickCapture={(e) => {
-        if (!swiped.current) return;
-        swiped.current = false;
-        e.stopPropagation();
-      }}
-      onPointerCancel={() => (swipe.current = null)}
+      {...swipe}
     >
       <div className="mgrid-head">
         <button type="button" aria-label="Previous year" onClick={() => move(-12)}>
@@ -76,7 +62,7 @@ export function MonthGrid({
           <Icon name="next" className="icon second" />
         </button>
       </div>
-      <div className="mgrid-days">
+      <div className="mgrid-days" ref={daysRef}>
         {cells.slice(0, 7).map((d) => (
           <span key={`h${d.getDay()}`} className="dow">
             {formatWeekday(d).slice(0, 2)}

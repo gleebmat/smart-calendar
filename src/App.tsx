@@ -15,7 +15,7 @@ import type { CalendarEvent } from './lib/model';
 import { isTauri, QUICK_ADD_KEYS } from './lib/platform';
 import { onEventsChanged, store } from './lib/store';
 import { labelNext, loadHistory, sameKey } from './lib/history';
-import { startAccountSync } from './lib/accounts';
+import { startAccountSync, syncAccounts } from './lib/accounts';
 import { visible } from './lib/editing';
 import { loadSubscriptions, SYNC_EVERY_MS, syncAll } from './lib/subscriptions';
 import { applyTheme, initialTheme } from './lib/theme';
@@ -422,6 +422,10 @@ export function CalendarApp() {
           onOpen={(ev) => open({ existing: ev })}
           onSlot={(slot) => open({ slot })}
           onSwipe={go}
+          onSync={async () => {
+            const errors = [...(await syncAccounts({ calendars: true })), ...(await syncAll())];
+            setToast(errors.length ? `Sync: ${errors[0]}` : 'Up to date');
+          }}
           onDeleted={(message, back) => {
             setUndo(back ? { run: back } : null);
             setToast(message);

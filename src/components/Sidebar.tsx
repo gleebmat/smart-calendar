@@ -1,3 +1,4 @@
+import { useSwipe } from '../lib/gestures';
 import { useEffect, useMemo, useState } from 'react';
 import {
   addDays, formatDayShort, formatMonthYear, formatTime, formatWeekday, sameDay, startOfDay, startOfMonth, startOfWeek,
@@ -182,6 +183,8 @@ function MiniMonth({ days, events, now, onPickDay }: Omit<Props, 'onOpen' | 'cla
     setMonth(startOfMonth(middle));
   }
 
+  // A sideways swipe moves a month (the grid already slides in from that side).
+  const swipe = useSwipe({ onSwipe: (d) => setMonth(new Date(month.getFullYear(), month.getMonth() + d, 1)), mouse: true });
   const gridStart = startOfWeek(month);
   const cells = Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
   const colorsByDay = useMemo(() => {
@@ -196,7 +199,7 @@ function MiniMonth({ days, events, now, onPickDay }: Omit<Props, 'onOpen' | 'cla
   }, [events]);
 
   return (
-    <div className="mini">
+    <div className="mini swipe-x" {...swipe}>
       <div className="mini-head">
         <button aria-label="Previous month" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}>
           <Icon name="prev" />

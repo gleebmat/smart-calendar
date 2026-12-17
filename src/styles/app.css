@@ -903,3 +903,20 @@ body.floating #root { display: block; height: auto; }
   .repeat-field .seg { display: flex; width: 100%; }
   .repeat-field .seg button { flex: 1 1 0; min-width: 0; justify-content: center; padding-inline: 4px; font-size: 12.5px; }
 }
+
+/* Touch gestures (lib/gestures.ts). pan-y: the page still scrolls up and down, sideways moves are ours, so a
+   phone's browser does not cancel a swipe halfway. */
+.swipe-x, .seg, [data-choices] { touch-action: pan-y; }
+.swipe-x { -webkit-user-select: none; user-select: none; }
+.mgrid-days, .picker-days, .day-strip { will-change: transform; }
+.week { position: relative; }
+.pull-spinner {
+  position: absolute; left: 50%; top: 64px; z-index: 40; width: 34px; height: 34px; border-radius: 50%;
+  display: grid; place-items: center; pointer-events: none; opacity: 0;
+  background: var(--surface); color: var(--brand); box-shadow: var(--shadow);
+  transform: translate(-50%, 0) scale(.6);
+}
+.pull-spinner .icon { width: 18px; height: 18px; transition: color .15s; }
+.pull-spinner.ready .icon { color: var(--brand); stroke-width: 2.6; }
+.pull-spinner.spin .icon { animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

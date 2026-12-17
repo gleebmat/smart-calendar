@@ -3,7 +3,8 @@
  * scrollable columns (start hour and minute, end hour and minute). Every click updates the event
  * right away; the panel stays open until the When field is left.
  */
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useSwipe } from '../lib/gestures';
 import { addDays, addMinutes, defaultStart, formatWeekday, sameDay, startOfDay } from '../lib/dates';
 import { MonthGrid } from './MonthGrid';
 
@@ -56,14 +57,18 @@ export function WhenPicker({ start, end, allDay, deadline, now, onChange }: Prop
   };
 
   const today = startOfDay(now);
-  const chips = Array.from({ length: 8 }, (_, i) => addDays(today, i));
+  // The chips start today; a sideways swipe on them shows the next or previous week.
+  const [weeks, setWeeks] = useState(0);
+  const chipsRef = useRef<HTMLDivElement>(null);
+  const swipeChips = useSwipe({ onSwipe: (d) => setWeeks((w) => Math.max(0, w + d)), live: chipsRef, mouse: true });
+  const chips = Array.from({ length: 8 }, (_, i) => addDays(today, i + weeks * 7));
 
   return (
     <div className="picker" onMouseDown={(ev) => ev.preventDefault() /* keep focus in the When field */}>
-      <div className="picker-days">
+      <div className="picker-days swipe-x" ref={chipsRef} {...swipeChips}>
         {chips.map((d, i) => (
           <button type="button" key={i} className={sameDay(d, s) && start ? 'on' : ''} onClick={() => setDay(d)}>
-            <small>{i === 0 ? 'Today' : i === 1 ? 'Tmrw' : formatWeekday(d)}</small>
+            <small>{weeks === 0 && i === 0 ? 'Today' : weeks === 0 && i === 1 ? 'Tmrw' : formatWeekday(d)}</small>
             <b>{d.getDate()}</b>
           </button>
         ))}

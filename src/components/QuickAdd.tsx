@@ -384,6 +384,8 @@ export function QuickAdd({ initialText = '', slot, existing, onClose, onSaved }:
               if (!TOUCH) e.target.select();
               setPickerOpen(true);
             }}
+            // A tap on the field opens the picker again, also when it still has the focus (after Enter).
+            onClick={() => setPickerOpen(true)}
             onKeyDown={(e) => {
               if (e.altKey || e.ctrlKey || e.metaKey) return;
               if (!start) {

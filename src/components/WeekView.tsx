@@ -8,6 +8,7 @@ import type { CalendarEvent } from '../lib/model';
 import { colorOf } from '../lib/model';
 import { QUICK_ADD_KEYS } from '../lib/platform';
 import { sourceLabel } from '../lib/subscriptions';
+import { savedHour, usePinchHours, usePullToSync, useSwipe } from '../lib/gestures';
 import { DeleteMenu } from './DeleteMenu';
 import type { DeleteAt } from './DeleteMenu';
 import { Icon } from './Icon';
@@ -31,6 +32,8 @@ interface Props {
   onSlot: (slot: { start: Date; end: Date; allDay: boolean }) => void;
   /** An event was deleted from its quick menu: the message to show, and an undo if there is one. */
   onDeleted: (message: string, undo: (() => Promise<void>) | null) => void;
+  /** Pull down at the top (phone): sync everything. */
+  onSync?: () => Promise<unknown>;
 }
 
 interface Placed {
@@ -43,7 +46,7 @@ interface Placed {
 
 const MIN_MINUTES = 26; // the shortest card still shows one line
 
-export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, onPickDay, onOpen, onSlot, onDeleted }: Props) {
+export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, onPickDay, onOpen, onSlot, onDeleted, onSync }: Props) {
   // The quick delete menu: right-click or long press on an event, Delete on a focused one, or Delete
   // in its card.
   const [delAt, setDelAt] = useState<DeleteAt | null>(null);
@@ -57,7 +60,15 @@ export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, on
   };
   const first = days[0];
   const scroller = useRef<HTMLDivElement>(null);
-  const swipe = useRef<{ x: number; y: number; t: number } | null>(null);
+  // A sideways swipe with a finger moves to the next or previous days; up and down scrolls as usual.
+  const swipe = useSwipe({ onSwipe });
+  // Two fingers change how tall an hour is; pulling down at the top syncs.
+  const host = useRef<HTMLElement>(null);
+  const spinner = useRef<HTMLDivElement>(null);
+  const mountKey = `${first.toDateString()}-${days.length}`;
+  usePinchHours(scroller, host, mountKey);
+  usePullToSync(scroller, spinner, onSync ?? (async () => undefined), mountKey);
+  const hourSaved = savedHour();
   /** The kind of pointer that pressed last: a mouse click edits, a tap opens the card. */
   const pointer = useRef<string>('mouse');
 
@@ -121,9 +132,15 @@ export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, on
   return (
     <main
       className={`week days-${days.length} ${slide ? `slide-${slide}` : ''}`}
-      key={`${first.toDateString()}-${days.length}`}
-      style={{ ['--days' as string]: days.length }}
+      key={mountKey}
+      ref={host}
+      style={{ ['--days' as string]: days.length, ...(hourSaved ? { ['--hour' as string]: `${hourSaved}px` } : {}) }}
     >
+      {onSync && (
+        <div className="pull-spinner" ref={spinner} aria-hidden="true">
+          <Icon name="sync" />
+        </div>
+      )}
       {days.length < 7 && <DayStrip days={days} events={events} now={now} onPick={onPickDay} />}
       <div className="week-head">
         <div />
@@ -201,21 +218,9 @@ export function WeekView({ days, events, now, freshId, slide, flash, onSwipe, on
       </div>
 
       <div
-        className="week-scroll"
+        className="week-scroll swipe-x"
         ref={scroller}
-        // A sideways swipe with a finger moves to the next or previous days; up and down scrolls as usual.
-        onPointerDown={(e) => {
-          if (e.pointerType !== 'mouse') swipe.current = { x: e.clientX, y: e.clientY, t: e.timeStamp };
-        }}
-        onPointerUp={(e) => {
-          const s = swipe.current;
-          swipe.current = null;
-          if (!s) return;
-          const dx = e.clientX - s.x;
-          const dy = e.clientY - s.y;
-          if (Math.abs(dx) > 60 && Math.abs(dx) > 1.6 * Math.abs(dy) && e.timeStamp - s.t < 800) onSwipe(dx < 0 ? 1 : -1);
-        }}
-        onPointerCancel={() => (swipe.current = null)}
+        {...swipe}
       >
         <div className="week-grid">
           <div className="hours">
@@ -620,8 +625,11 @@ function DayStrip({ days, events, now, onPick }: { days: Date[]; events: Calenda
     for (const e of events) set.add(startOfDay(new Date(e.start)).toDateString());
     return set;
   }, [events]);
+  // A sideways swipe on the strip moves a week.
+  const stripRef = useRef<HTMLDivElement>(null);
+  const swipe = useSwipe({ onSwipe: (dir) => onPick(addDays(days[0], dir * 7)), live: stripRef, mouse: true });
   return (
-    <div className="day-strip" role="tablist" aria-label="Days of this week">
+    <div className="day-strip swipe-x" role="tablist" aria-label="Days of this week" ref={stripRef} {...swipe}>
       {week.map((d) => (
         <button
           key={d.toISOString()}

@@ -57,9 +57,17 @@ describe('history', () => {
     expect((await s.all())[0].title).toBe('Old');
   });
 
-  it('finds the extra copies and keeps the oldest', () => {
-    const mk = (id: string, created: string, title = 'Gym') => ({ ...draft(title), id, createdAt: created, updatedAt: created }) as CalendarEvent;
-    const extra = duplicates([mk('b', '2026-02'), mk('a', '2026-01'), mk('c', '2026-03', ' gym '), mk('d', '2026-01', 'Other')]);
-    expect(extra.map((e) => e.id).sort()).toEqual(['b', 'c']);
+  it('finds the extra copies: keeps the connected calendar one, then the oldest', () => {
+    const mk = (id: string, created: string, title = 'Gym', src?: string) =>
+      ({ ...draft(title), id, createdAt: created, updatedAt: created, externalSource: src }) as CalendarEvent;
+    const own = (e: CalendarEvent) => !e.externalSource || e.externalSource === 'ics';
+    const plan = duplicates(
+      [mk('b', '2026-02'), mk('a', '2026-01'), mk('c', '2026-03', ' gym ', 'ics'), mk('d', '2026-01', 'Other'),
+       mk('s', '2026-05', 'Other', 'sub:x'),
+       ...[1, 2, 3].flatMap((i) => [mk(`p${i}`, '2026-01', `L${i}`, 'sub:p'), mk(`q${i}`, '2026-01', `L${i}`, 'sub:q')])],
+      own,
+    );
+    expect(plan.remove.map((e) => e.id).sort()).toEqual(['a', 'b', 'c', 'd'].filter((x) => x !== 'a').sort());
+    expect(plan.sameCalendars).toEqual([{ of: 'sub:p', source: 'sub:q', copies: 3 }]);
   });
 });

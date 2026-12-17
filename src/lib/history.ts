@@ -19,6 +19,8 @@ export interface Change {
   added: string[];
   before: CalendarEvent[];
   win: string;
+  /** A calendar link that was added: undoing it removes the link and its events. */
+  calendar?: string;
 }
 
 const KEY = 'smac.history.v1';
@@ -60,6 +62,13 @@ export function onHistory(cb: () => void): () => void {
     listeners.delete(cb);
     window.removeEventListener('storage', s);
   };
+}
+
+/** Keeps "added calendar X" in the list, so a calendar added by mistake (twice, say) can be taken back. */
+export function recordCalendar(subId: string, name: string) {
+  const list = loadHistory();
+  list.push({ id: Math.random().toString(36).slice(2), at: new Date().toISOString(), win: WIN, label: `Added calendar “${name}”`, added: [], before: [], calendar: subId });
+  saveHistory(list);
 }
 
 let nextLabel: string | null = null;
@@ -153,6 +162,12 @@ export function withHistory(base: EventStore): EventStore & { undo(id: string): 
         const list = loadHistory();
         const c = list.find((x) => x.id === id);
         if (!c) return false;
+        if (c.calendar) {
+          const { removeSubscription } = await import('./subscriptions');
+          await removeSubscription(c.calendar);
+          saveHistory(loadHistory().filter((x) => x.id !== id));
+          return true;
+        }
         const present = new Set((await base.all()).map((e) => e.id));
         const drop = c.added.filter((x) => present.has(x));
         if (drop.length) await base.applyRemote([], drop);
@@ -168,8 +183,20 @@ const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 export const sameKey = (e: Pick<CalendarEvent, 'title' | 'start' | 'end' | 'allDay'>) =>
   `${norm(e.title)}|${new Date(e.start).getTime()}|${new Date(e.end).getTime()}|${e.allDay ? 1 : 0}`;
 
-/** The extra copies among `events`: of each group of identical ones, all but the oldest. */
-export function duplicates(events: CalendarEvent[]): CalendarEvent[] {
+export interface DuplicatePlan {
+  /** Copies that can go: imported or own events that are also in a connected calendar, or in the calendar twice. */
+  remove: CalendarEvent[];
+  /** Connected calendars that are (almost) all copies of another connected one: remove the link instead. */
+  sameCalendars: { source: string; of: string; copies: number }[];
+}
+
+/**
+ * Finds the extra copies of identical events (same title, start, end, all-day). Of each group one stays: the
+ * one from a connected calendar if there is one (it keeps itself up to date), else the oldest. Only imported
+ * and own events are ever removed: a connected calendar's events would come back with its next sync, so
+ * when two connected calendars are the same, the answer is removing one of the links.
+ */
+export function duplicates(events: CalendarEvent[], own: (e: CalendarEvent) => boolean): DuplicatePlan {
   const groups = new Map<string, CalendarEvent[]>();
   for (const e of events) {
     const k = sameKey(e);
@@ -177,11 +204,24 @@ export function duplicates(events: CalendarEvent[]): CalendarEvent[] {
     if (g) g.push(e);
     else groups.set(k, [e]);
   }
-  const extra: CalendarEvent[] = [];
+  const remove: CalendarEvent[] = [];
+  const pairs = new Map<string, number>(); // "a|b": events of b that are also in a
+  const total = new Map<string, number>();
+  for (const e of events) if (!own(e) && e.externalSource) total.set(e.externalSource, (total.get(e.externalSource) ?? 0) + 1);
   for (const g of groups.values()) {
     if (g.length < 2) continue;
-    g.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-    extra.push(...g.slice(1));
+    g.sort((a, b) => Number(own(a)) - Number(own(b)) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    const [keep, ...rest] = g;
+    for (const e of rest) {
+      if (own(e)) remove.push(e);
+      else if (e.externalSource && keep.externalSource && e.externalSource !== keep.externalSource) {
+        const k = `${keep.externalSource}|${e.externalSource}`;
+        pairs.set(k, (pairs.get(k) ?? 0) + 1);
+      }
+    }
   }
-  return extra;
+  const sameCalendars = [...pairs]
+    .map(([k, copies]) => ({ of: k.split('|')[0], source: k.split('|')[1], copies }))
+    .filter((p) => p.copies >= 3 && p.copies >= 0.6 * (total.get(p.source) ?? Infinity));
+  return { remove, sameCalendars };
 }

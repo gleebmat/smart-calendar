@@ -6,6 +6,7 @@
  * One-way (Google -> SMAC) on purpose: it needs no Google account login, no cloud project and no
  * tokens, and the link can be revoked in Google at any time.
  */
+import { recordCalendar } from './history';
 import { accountCalendarName } from './accounts';
 import { pruneHidden } from './editing';
 import { fromIcs } from './ics';
@@ -84,6 +85,7 @@ export async function addSubscription(rawUrl: string, name: string): Promise<Sub
   const sub: Subscription = { id: crypto.randomUUID(), name: name.trim() || guessName(url), url, color: freeColor(list) };
   const count = await syncOne(sub); // fails here, before anything is saved, if the link is wrong
   saveSubscriptions([...loadSubscriptions(), { ...sub, lastSync: new Date().toISOString(), count }]);
+  recordCalendar(sub.id, sub.name); // can be undone from Recent changes
   return sub;
 }
 

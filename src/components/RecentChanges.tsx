@@ -12,6 +12,7 @@ import type { Change } from '../lib/history';
 import { duplicates, labelNext, loadHistory, onHistory } from '../lib/history';
 import type { CalendarEvent } from '../lib/model';
 import { store } from '../lib/store';
+import { removeSubscription, sourceLabel } from '../lib/subscriptions';
 import { Icon } from './Icon';
 
 function ago(iso: string, now: number): string {
@@ -31,7 +32,8 @@ export function RecentChanges({ events, onClose, onToast }: { events: CalendarEv
   useEffect(() => onHistory(() => setList(loadHistory())), []);
   const dialog = useRef<HTMLDivElement>(null);
   useEffect(() => focusFirst(dialog.current, '.hist-body button:not([disabled])'), []);
-  const extra = useMemo(() => duplicates(visible(events).filter(isOwn)), [events]);
+  const plan = useMemo(() => duplicates(visible(events).filter((e) => !e.hidden), isOwn), [events]);
+  const extra = plan.remove;
   const now = Date.now();
 
   async function undo(c: Change) {
@@ -80,6 +82,32 @@ export function RecentChanges({ events, onClose, onToast }: { events: CalendarEv
             <Icon name="trash" /> Remove duplicates
           </button>
         </div>
+        {plan.sameCalendars.map((p) => (
+          <div className="hist-dupes" key={p.source}>
+            <span>
+              “{sourceLabel(p.source)}” is a copy of “{sourceLabel(p.of)}” ({p.copies} same events).
+            </span>
+            {p.source.startsWith('sub:') ? (
+              <button
+                className="btn btn-sm"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await removeSubscription(p.source.slice(4));
+                    onToast(`Removed the calendar “${sourceLabel(p.source)}”`);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                <Icon name="trash" /> Remove this calendar
+              </button>
+            ) : (
+              <span className="cal-note">Turn it off in Calendars.</span>
+            )}
+          </div>
+        ))}
         {shown.length ? (
           <div className="cal-list">
             {shown.map((c, i) => (
@@ -88,6 +116,7 @@ export function RecentChanges({ events, onClose, onToast }: { events: CalendarEv
                 <div className="cal-info">
                   <b className="hist-label">{c.label}</b>
                   <small>
+                    {c.calendar && 'Undo removes the calendar and its events · '}
                     {ago(c.at, now)}
                     {i === 0 && ' · Ctrl+Z'}
                   </small>
